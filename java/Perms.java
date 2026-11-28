@@ -191,7 +191,7 @@ final class Perms implements PermissionDelegate {
                     act.rememberSite(origin + "|drm", true);
                 }
             }
-            if (allow) grantMedia((origin, fCam, fMic, callback);
+            if (allow) grantMedia(origin, fCam, fMic, callback);
             else {
                 act.call("onPerm", origin + "|refusé");
                 callback.reject();
