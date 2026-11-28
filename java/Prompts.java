@@ -335,7 +335,13 @@ final class Prompts implements PromptDelegate {
         new Thread(() -> {
             List<Uri> files = new ArrayList<>();
             String acc = p.mimeTypes == null ? "" : String.join(",", p.mimeTypes).toLowerCase(Locale.ROOT);
-            for (Uri u : uris) files.add(copyForUpload(u, acc));
+            for (Uri u : uris) {
+                try {
+                    files.add(copyForUpload(u, acc));
+                } catch (Throwable e) {
+                    files.add(u);
+                }
+            }
             act.runOnUiThread(() -> {
                 try {
                     if (p.type != FilePrompt.Type.SINGLE) r.complete(p.confirm(act, files.toArray(new Uri[0])));
@@ -369,7 +375,9 @@ final class Prompts implements PromptDelegate {
             byte[] b = new byte[65536];
             int n;
             while ((n = in.read(b)) > 0) os.write(b, 0, n);
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            android.util.Log.w("AIRNavig", "import : copie impossible " + e);
+            act.notice("Import : impossible de lire « " + name + " »");
             return u;
         }
         // Photos HEIC/HEIF (appareils Samsung, iPhone…) : le moteur ne sait pas les afficher et les sites
@@ -378,7 +386,13 @@ final class Prompts implements PromptDelegate {
         boolean heic = (type != null && (type.contains("heic") || type.contains("heif"))) || low.endsWith(".heic") || low.endsWith(".heif");
         if (heic && !accept.contains("heic") && !accept.contains("heif") && android.os.Build.VERSION.SDK_INT >= 28) {
             try {
-                android.graphics.Bitmap bmp = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(out));
+                android.graphics.Bitmap bmp = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(out),
+                        (dec, info, src) -> {
+                            // Photo géante : réduite à 4000 px max pour ne pas saturer la mémoire.
+                            int w = info.getSize().getWidth(), h = info.getSize().getHeight(), m = Math.max(w, h);
+                            if (m > 4000) dec.setTargetSize(w * 4000 / m, h * 4000 / m);
+                            dec.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                        });
                 java.io.File jpg = new java.io.File(dir, name.replaceAll("(?i)\\.hei[cf]$", "") + ".jpg");
                 try (java.io.OutputStream os = new java.io.FileOutputStream(jpg)) {
                     bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os);
@@ -386,10 +400,11 @@ final class Prompts implements PromptDelegate {
                 bmp.recycle();
                 out.delete();
                 return Uri.fromFile(jpg);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
         }
         android.util.Log.i("AIRNavig", "import : " + out.getName() + " " + out.length() + " octets (" + type + ")");
+        if (out.length() == 0) act.notice("Import : « " + name + " » est vide");
         return out.length() > 0 ? Uri.fromFile(out) : u;  // copie vide : on garde le lien d'origine
     }
 
