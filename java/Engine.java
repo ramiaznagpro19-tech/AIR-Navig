@@ -1,0 +1,260 @@
+package app.airnavig;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONObject;
+import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.WebExtension;
+
+/**
+ * Moteur GeckoView : démarrage unique, réglages de confidentialité, extension intégrée AIR
+ * (interface + bloqueur), envoi de la liste de blocage et des règles.
+ */
+final class Engine {
+    private static final String TAG = "AIREngine";
+    static final String EXT_ID = "air@airnavig.app";
+    static final String EXT_URI = "resource://android/assets/air/";
+
+    static GeckoRuntime runtime;
+    static WebExtension ext;
+    static String base;
+    static volatile boolean starting;
+    static final List<Runnable> waiting = new ArrayList<>();
+    static final Handler ui = new Handler(Looper.getMainLooper());
+
+    // État partagé avec le background de l'extension
+    static volatile String hostsPayload;
+    static volatile String rulesPayload = "";
+    static volatile boolean blockOn = true;
+    static volatile boolean lookDark;
+    static volatile boolean lookForce;
+    static WebExtension.Port bgPort;
+
+    private Engine() {}
+
+    /** Démarre le moteur une seule fois. Les appelants peuvent s'enregistrer via whenReady. */
+    static void start(@NonNull Context context) {
+        if (runtime != null) return;
+        if (starting) return;
+        starting = true;
+
+        boolean adapt = context.getSharedPreferences("air", 0).getBoolean("adapt", true);
+        // Protections Gecko par défaut : anti-pistage standard, cookies tiers isolés par site,
+        // navigation sécurisée. Aucune télémétrie ni rapport de plantage : l'appli n'active
+        // ni Glean ni le gestionnaire de plantages de GeckoView.
+        GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
+                .configFilePath(writeConfig(context))
+                .remoteDebuggingEnabled(false)
+                // Journal de la console JavaScript seulement dans les versions de test (débogables).
+                .consoleOutput((context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+                .aboutConfigEnabled(false)
+                .fontInflation(adapt)
+                // Mots de passe : Gecko détecte les formulaires, AIR Navig les garde chiffrés (Passwords).
+                .loginAutofillEnabled(true)
+                // Traduction sur l'appareil (Firefox Translations) : Gecko signale les pages en langue étrangère.
+                .translationsOfferPopup(true)
+                // Installation des extensions depuis addons.mozilla.org.
+                .extensionsWebAPIEnabled(true)
+                .build();
+        runtime = GeckoRuntime.create(context.getApplicationContext(), settings);
+        runtime.setAutocompleteStorageDelegate(Passwords.get(context));
+        Addons.init(runtime);
+
+        // Après une mise à jour de l'appli, l'extension intégrée (interface, bloqueur…) est réinstallée :
+        // GeckoView garderait sinon l'ancienne copie tant que le numéro de version du manifeste ne change pas.
+        // Son identifiant ne change pas, donc ses données (favoris, réglages…) sont conservées.
+        final android.content.SharedPreferences sp = context.getSharedPreferences("air", 0);
+        long vc = 0;
+        try {
+            //noinspection deprecation : getLongVersionCode n'existe qu'à partir d'Android 9
+            vc = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode;
+        } catch (Exception ignored) {
+        }
+        final long appVersion = vc;
+        final boolean upgraded = sp.getLong("ext_vc", -1) != appVersion;
+        (upgraded ? runtime.getWebExtensionController().installBuiltIn(EXT_URI)
+                : runtime.getWebExtensionController().ensureBuiltIn(EXT_URI, EXT_ID))
+                .then(e -> runtime.getWebExtensionController().setAllowedInPrivateBrowsing(e, true))
+                .accept(e -> {
+                    if (upgraded) sp.edit().putLong("ext_vc", appVersion).apply();
+                    ext = e;
+                    base = e.metaData.baseUrl;
+                    if (!base.endsWith("/")) base += "/";
+                    e.setMessageDelegate(new BackgroundDelegate(), "air_bg");
+                    // Filet de sécurité : selon la version de Gecko, les messages de l'interface
+                    // peuvent arriver ici plutôt qu'au niveau de la session.
+                    e.setMessageDelegate(new UiFallbackDelegate(), "air_ui");
+                    starting = false;
+                    List<Runnable> list = new ArrayList<>(waiting);
+                    waiting.clear();
+                    for (Runnable r : list) r.run();
+                }, err -> Log.e(TAG, "Extension AIR introuvable", err));
+    }
+
+    /* ======================= Télémétrie coupée ======================= */
+
+    /**
+     * Réglages imposés au moteur Gecko à chaque démarrage : aucune télémétrie, aucun envoi de
+     * données (Glean/FOG compris), aucune étude, aucun rapport de plantage, aucune connexion
+     * de « vérification » vers les serveurs de Mozilla.
+     */
+    static final String[][] PRIVACY_PREFS = {
+        // Télémétrie Gecko
+        {"toolkit.telemetry.enabled", "false"},
+        {"toolkit.telemetry.unified", "false"},
+        {"toolkit.telemetry.archive.enabled", "false"},
+        {"toolkit.telemetry.server", "'data:,'"},
+        {"toolkit.telemetry.geckoview.streaming", "false"},
+        {"toolkit.telemetry.newProfilePing.enabled", "false"},
+        {"toolkit.telemetry.shutdownPingSender.enabled", "false"},
+        {"toolkit.telemetry.firstShutdownPing.enabled", "false"},
+        {"toolkit.telemetry.updatePing.enabled", "false"},
+        {"toolkit.telemetry.bhrPing.enabled", "false"},
+        {"toolkit.telemetry.dap_enabled", "false"},
+        {"toolkit.telemetry.user_characteristics_ping.opt-out", "true"},
+        {"toolkit.telemetry.coverage.opt-out", "true"},
+        {"toolkit.coverage.opt-out", "true"},
+        {"toolkit.coverage.endpoint.base", "''"},
+        {"dom.security.unexpected_system_load_telemetry_enabled", "false"},
+        {"browser.ping-centre.telemetry", "false"},
+        // Envoi de données (Glean / FOG)
+        {"datareporting.healthreport.uploadEnabled", "false"},
+        {"datareporting.policy.dataSubmissionEnabled", "false"},
+        {"datareporting.usage.uploadEnabled", "false"},
+        // Mesure publicitaire (PPA)
+        {"dom.private-attribution.submission.enabled", "false"},
+        // Études et expériences à distance
+        {"app.normandy.enabled", "false"},
+        {"app.normandy.api_url", "''"},
+        {"app.shield.optoutstudies.enabled", "false"},
+        // Rapports de plantage
+        {"breakpad.reportURL", "''"},
+        {"browser.crashReports.unsubmittedCheck.enabled", "false"},
+        {"browser.tabs.crashReporting.sendReport", "false"},
+        // Captive portal / connectivité
+        {"network.captive-portal-service.enabled", "false"},
+        {"network.connectivity-service.enabled", "false"},
+        // Certificats MITM
+        {"security.certerrors.mitm.priming.enabled", "false"},
+        // HTTPS First (priorité HTTPS)
+        {"dom.security.https_first", "true"},
+        {"dom.security.https_first_schemeless", "true"},
+        // Picture-in-Picture
+        {"media.videocontrols.picture-in-picture.enabled", "true"},
+        // Fichiers locaux : listes de dossiers file:// lisibles
+        {"network.dir.format", "2"},
+    };
+
+    /** Écrit le fichier de réglages lu par GeckoView au démarrage du moteur. */
+    @Nullable
+    private static String writeConfig(@NonNull Context context) {
+        StringBuilder y = new StringBuilder("# AIR Navig : télémétrie et rapports coupés\n");
+        y.append("env:\n  MOZ_CRASHREPORTER_DISABLE: '1'\n  MOZ_CRASHREPORTER_NO_REPORT: '1'\n");
+        y.append("prefs:\n");
+        for (String[] p : PRIVACY_PREFS) y.append("  ").append(p[0]).append(": ").append(p[1]).append('\n');
+        java.io.File f = new java.io.File(context.getFilesDir(), "air-gecko.yaml");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(y.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return f.getAbsolutePath();
+        } catch (Exception e) {
+            Log.e(TAG, "Réglages de confidentialité non écrits", e);
+            return null;
+        }
+    }
+
+    /* ======================= Bloqueur (background.js) ======================= */
+
+    /** Envoie la liste de blocage (StevenBlack) à background.js. */
+    static void sendHosts() {
+        StringBuilder sb = new StringBuilder(Blocklist.hosts.size() * 20);
+        for (String h : Blocklist.hosts) sb.append(h).append('\n');
+        final String s = sb.toString();
+        ui.post(() -> {
+            hostsPayload = s;
+            post(json("hosts", s));
+        });
+    }
+
+    static void setRules(@NonNull String commaList) {
+        rulesPayload = commaList;
+        post(json("rules", commaList));
+    }
+
+    static void setBlock(boolean on) {
+        blockOn = on;
+        post(json("block", on));
+    }
+
+    static void setLook(boolean dark, boolean force) {
+        lookDark = dark;
+        lookForce = force;
+        try {
+            post(new JSONObject().put("look", new JSONObject().put("dark", dark).put("force", force)));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static JSONObject json(String k, Object v) {
+        try {
+            return new JSONObject().put(k, v);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private static void post(JSONObject m) {
+        if (bgPort != null) bgPort.postMessage(m);
+    }
+
+    private static void resendAll() {
+        if (hostsPayload != null) post(json("hosts", hostsPayload));
+        if (rulesPayload != null && !rulesPayload.isEmpty()) post(json("rules", rulesPayload));
+        post(json("block", blockOn));
+        setLook(lookDark, lookForce);
+    }
+
+    /** Attend que le moteur et l'extension soient prêts. */
+    static void whenReady(@NonNull Runnable r) {
+        if (runtime != null && ext != null) {
+            r.run();
+            return;
+        }
+        waiting.add(r);
+        if (!starting && runtime == null) {
+            // Ne devrait pas arriver : start() est appelé tôt.
+        }
+    }
+
+    private static final class BackgroundDelegate implements WebExtension.MessageDelegate {
+        @Override
+        public void onConnect(@NonNull WebExtension.Port port) {
+            bgPort = port;
+            port.setDelegate(new WebExtension.PortDelegate() {
+                @Override
+                public void onPortMessage(@NonNull Object message, @NonNull WebExtension.Port p) {
+                    // Messages du background (rare).
+                }
+
+                @Override
+                public void onDisconnect(@NonNull WebExtension.Port p) {
+                    if (bgPort == p) bgPort = null;
+                }
+            });
+            resendAll();
+        }
+    }
+
+    private static final class UiFallbackDelegate implements WebExtension.MessageDelegate {
+        @Override
+        public void onConnect(@NonNull WebExtension.Port port) {
+            // L'interface se connecte normalement via la session.
+        }
+    }
+}
