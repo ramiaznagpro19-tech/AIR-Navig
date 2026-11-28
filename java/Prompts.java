@@ -304,7 +304,21 @@ final class Prompts implements PromptDelegate {
     @Nullable
     @Override
     public GeckoResult<PromptResponse> onPopupPrompt(@NonNull GeckoSession session, @NonNull PopupPrompt prompt) {
-        return GeckoResult.fromValue(prompt.confirm(act.allowPopups ? AllowOrDeny.ALLOW : AllowOrDeny.DENY));
+        if (act.allowPopups) return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW));
+        if (gone()) return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY));
+        // Fenêtre ouverte sans que tu cliques : on te demande, site par site.
+        String page = act.currentUrl();
+        final String origin = Perms.origin(page);
+        Boolean d = act.siteDecision(origin + "|popup");
+        if (d != null) return GeckoResult.fromValue(prompt.confirm(d ? AllowOrDeny.ALLOW : AllowOrDeny.DENY));
+        final GeckoResult<PromptResponse> res = new GeckoResult<>();
+        String target = prompt.targetUri == null ? "" : prompt.targetUri;
+        act.askSite(origin, "ouvrir une fenêtre pop-up" + (target.isEmpty() ? "" : " (" + (target.length() > 80 ? target.substring(0, 80) + "…" : target) + ")"),
+                (allow, remember) -> {
+                    if (remember) act.rememberSite(origin + "|popup", allow);
+                    res.complete(prompt.confirm(allow ? AllowOrDeny.ALLOW : AllowOrDeny.DENY));
+                }, () -> res.complete(prompt.confirm(AllowOrDeny.DENY)));
+        return res;
     }
 
     @Nullable

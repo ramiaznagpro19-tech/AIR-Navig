@@ -22,6 +22,33 @@ A logcat -c
 A shell am start -n app.airnavig/.MainActivity
 sleep 35
 shot 01-demarrage
+# --- Sites et fichiers locaux ---
+mkdir -p www
+cat > www/index.html <<'HTML'
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Test local AIR</title><body style="font:18px sans-serif;padding:20px">
+<h1>Site local AIR</h1><p id="s">…</p><img src="logo.svg" width="60" alt="image voisine">
+<script>
+const s=document.getElementById('s');let t='Dictée : '+(window.SpeechRecognition||window.webkitSpeechRecognition?'présente':'absente');
+try{const r=new (window.SpeechRecognition||window.webkitSpeechRecognition)();r.lang='fr-FR';t+=' · objet OK ('+typeof r.start+')'}catch(e){t+=' · erreur '+e}
+t+=' · caméra : '+(navigator.mediaDevices?'disponible':'absente');s.textContent=t;
+setTimeout(()=>navigator.geolocation.getCurrentPosition(p=>{s.textContent+=' · position OK'},e=>{s.textContent+=' · position refusée ('+e.code+')'}),1500);
+</script>
+HTML
+echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#8b7cff"/></svg>' > www/logo.svg
+nohup python3 -m http.server 8080 --directory www > out/serveur.txt 2>&1 &
+sleep 2
+A reverse tcp:8080 tcp:8080
+V "http://localhost:8080/"; sleep 12
+shot 00a-site-local-demande
+tap_text "Autoriser cette fois" || tap_text "AUTORISER CETTE FOIS"; sleep 4
+tap_text "Lorsque vous utilisez l'appli" || tap_text "While using the app" || tap_text "Only this time"; sleep 6
+shot 00b-site-local-autorise
+A push www/index.html /sdcard/Download/air-test.html
+A push www/logo.svg /sdcard/Download/logo.svg
+A shell appops set app.airnavig MANAGE_EXTERNAL_STORAGE allow
+A shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/air-test.html" -t text/html app.airnavig; sleep 12
+shot 00c-fichier-local
 T "sandbox:https://fr.wikipedia.org/wiki/Marseille"; sleep 20
 shot 01b-bac-a-sable
 A shell input keyevent KEYCODE_BACK; sleep 3

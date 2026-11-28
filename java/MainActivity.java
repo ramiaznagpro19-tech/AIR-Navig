@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     static final int REQ_FILE = 9;
     private static final int REQ_OPEN = 11;
     private static final int REQ_STORAGE = 12;
+    private static final int REQ_NOTIF = 13;
     private static final int MAX_ARG = 256 * 1024;
     private static final int MAX_SYNC_ARG = 16 * 1024 * 1024;
     /** Nombre d'onglets gardés « vivants » en mémoire ; les autres sont rechargés à la demande. */
@@ -131,7 +132,8 @@ public class MainActivity extends Activity {
     volatile boolean allowGeo = true;
     volatile boolean allowPopups = false;
     volatile boolean allowDownloads = true;
-    volatile boolean allowLocal = false;
+    /* Fichiers locaux et sites locaux : ouverture permise par défaut (sans aucune autorisation spéciale pour eux). */
+    volatile boolean allowLocal = true;
     volatile boolean adapt = true;
     private String rulesCsv = "";
     private boolean blockOn = true;
@@ -240,6 +242,10 @@ public class MainActivity extends Activity {
         super.onConfigurationChanged(configuration);
         if (Engine.runtime != null) Engine.runtime.configurationChanged(configuration);
         toJs("window.onSysDark&&onSysDark(" + systemDark() + ")");
+    }
+
+    String currentUrl() {
+        return curUrl == null ? "" : curUrl;
     }
 
     Prompts prompts() {
@@ -733,18 +739,45 @@ public class MainActivity extends Activity {
         ui.post(this::recreate);
     }
 
-    /** Lien reçu d'une autre appli : seulement http(s) ou un fichier HTML partagé (content://). */
+    /** Lien reçu d'une autre appli : http(s), ou une page HTML / un fichier ouvert depuis un gestionnaire de fichiers. */
     private String incomingUrl(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
         Uri d = intent.getData();
         if (d == null || d.getScheme() == null) return null;
         String s = d.getScheme().toLowerCase(Locale.ROOT);
         if ("http".equals(s) || "https".equals(s)) return d.toString();
-        if ("content".equals(s) && (intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+        if ("content".equals(s)) {
+            // Le gestionnaire de fichiers donne l'accès avec le lien (drapeau ou ClipData) : on vérifie qu'il est lisible.
+            try (InputStream in = getContentResolver().openInputStream(d)) {
+                if (in == null) return null;
+            } catch (Exception e) {
+                notice("Ce fichier n'est pas lisible par AIR Navig");
+                return null;
+            }
             grantedContent.add(d.toString());
             return d.toString();
         }
+        if ("file".equals(s)) {
+            allowLocal = true;
+            if (needsFileAccess(d.getPath())) ui.postDelayed(this::requestFileAccess, 800);
+            return d.toString();
+        }
         return null;
+    }
+
+    /** Un fichier du stockage partagé n'est lisible qu'avec l'accès aux fichiers (les fichiers de l'appli, non). */
+    private boolean needsFileAccess(String path) {
+        if (path == null) return false;
+        if (path.startsWith(getFilesDir().getParent()) || path.startsWith(getCacheDir().getPath())) return false;
+        if (Build.VERSION.SDK_INT >= 30) return !Environment.isExternalStorageManager();
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != 0;
+    }
+
+    /** Notifications des sites : Android 13+ demande l'autorisation à l'appli. */
+    void requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+        }
     }
 
     /** Mode sombre des sites : thème préféré annoncé aux sites + scripts de content.js. */
@@ -1187,8 +1220,12 @@ public class MainActivity extends Activity {
                 if (isInternal(url) || isOtherExtension(url)) content.loadUri(url);
                 return;
             case "file":
-                if (allowLocal) content.loadUri(url);
-                else askLocalFiles(url);
+                if (!allowLocal) {
+                    askLocalFiles(url);
+                    return;
+                }
+                if (needsFileAccess(u.getPath())) requestFileAccess();
+                content.loadUri(url);
                 return;
             case "content":
                 if (contentAllowed(url)) content.loadUri(url);
@@ -1838,6 +1875,155 @@ public class MainActivity extends Activity {
 
     /* ======================= Mode lecture ======================= */
 
+    /* ======================= Dictée vocale (Web Speech API) ======================= */
+    // Gecko n'a pas de reconnaissance vocale sur Android : content.js fournit SpeechRecognition aux sites
+    // et AIR Navig utilise le service vocal du téléphone, après ton accord pour le micro.
+
+    private android.speech.SpeechRecognizer speech;
+    private Tab speechTab;
+    private int speechId;
+
+    private void speechCmd(final Tab t, @Nullable final JSONObject m) {
+        if (m == null) return;
+        final String op = m.optString("op");
+        final int id = m.optInt("id");
+        if ("start".equals(op)) {
+            if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+                speechEv(t, id, "error", "service-not-allowed");
+                speechEv(t, id, "end", null);
+                notice("Aucun service de reconnaissance vocale sur ce téléphone (installe ou active la saisie vocale Google)");
+                return;
+            }
+            new Perms(this).askMic(Perms.origin(t.url), () -> startSpeech(t, id, m), () -> {
+                speechEv(t, id, "error", "not-allowed");
+                speechEv(t, id, "end", null);
+            });
+        } else if ("stop".equals(op)) {
+            if (speech != null && speechId == id && speechTab == t) speech.stopListening();
+        } else if ("abort".equals(op)) {
+            if (speech != null && speechId == id && speechTab == t) {
+                speech.cancel();
+                speechEv(t, id, "end", null);
+            }
+        }
+    }
+
+    private void stopSpeech() {
+        if (speech != null) {
+            try {
+                speech.cancel();
+                speech.destroy();
+            } catch (Throwable ignored) {
+            }
+            speech = null;
+        }
+    }
+
+    private static JSONArray speechAlts(Bundle b) {
+        JSONArray a = new JSONArray();
+        java.util.ArrayList<String> list = b == null ? null : b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+        float[] sc = b == null ? null : b.getFloatArray(android.speech.SpeechRecognizer.CONFIDENCE_SCORES);
+        if (list != null) for (int i = 0; i < list.size(); i++) {
+            try {
+                a.put(new JSONObject().put("t", list.get(i)).put("c", sc != null && i < sc.length ? sc[i] : 0.9));
+            } catch (Exception ignored) {
+            }
+        }
+        return a;
+    }
+
+    private void startSpeech(final Tab t, final int id, JSONObject m) {
+        stopSpeech();
+        speech = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+        speechTab = t;
+        speechId = id;
+        final boolean interim = m.optBoolean("interim");
+        speech.setRecognitionListener(new android.speech.RecognitionListener() {
+            @Override
+            public void onReadyForSpeech(Bundle b) {
+                speechEv(t, id, "start", null);
+                speechEv(t, id, "audiostart", null);
+                if (t == cur) notice("🎤 Parle maintenant…");
+            }
+
+            @Override
+            public void onBeginningOfSpeech() {
+                speechEv(t, id, "speechstart", null);
+            }
+
+            @Override
+            public void onRmsChanged(float v) {
+            }
+
+            @Override
+            public void onBufferReceived(byte[] b) {
+            }
+
+            @Override
+            public void onEndOfSpeech() {
+                speechEv(t, id, "speechend", null);
+            }
+
+            @Override
+            public void onEvent(int type, Bundle b) {
+            }
+
+            @Override
+            public void onError(int e) {
+                String err;
+                switch (e) {
+                    case android.speech.SpeechRecognizer.ERROR_NO_MATCH:
+                    case android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT: err = "no-speech"; break;
+                    case android.speech.SpeechRecognizer.ERROR_NETWORK:
+                    case android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                    case android.speech.SpeechRecognizer.ERROR_SERVER: err = "network"; break;
+                    case android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: err = "not-allowed"; break;
+                    case android.speech.SpeechRecognizer.ERROR_AUDIO: err = "audio-capture"; break;
+                    default: err = "aborted";
+                }
+                speechEv(t, id, "error", err);
+                speechEv(t, id, "end", null);
+            }
+
+            @Override
+            public void onResults(Bundle b) {
+                try {
+                    speechEv(t, id, "result", new JSONObject().put("alts", speechAlts(b)).put("final", true));
+                } catch (Exception ignored) {
+                }
+                speechEv(t, id, "end", null);
+            }
+
+            @Override
+            public void onPartialResults(Bundle b) {
+                if (!interim) return;
+                try {
+                    JSONArray a = speechAlts(b);
+                    if (a.length() > 0) speechEv(t, id, "result", new JSONObject().put("alts", a).put("final", false));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        String lang = m.optString("lang", "");
+        if (!lang.isEmpty()) i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, interim);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, Math.max(1, Math.min(5, m.optInt("max", 1))));
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        speech.startListening(i);
+    }
+
+    private void speechEv(Tab t, int id, String ev, @Nullable Object data) {
+        if (t.port == null) return;
+        try {
+            JSONObject o = new JSONObject().put("id", id).put("ev", ev);
+            if (data != null) o.put("data", data);
+            t.port.postMessage(new JSONObject().put("speech", o));
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Liaison avec le script de la page (mode lecture). */
     private final class PageLink implements WebExtension.MessageDelegate {
         final Tab t;
@@ -1863,6 +2049,10 @@ public class MainActivity extends Activity {
                         String l = m.optString("lang", "").trim();
                         t.pageLang = l.matches("[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*") ? l.replace('_', '-') : null;
                         maybeOffer(t);
+                    }
+                    if (m.has("speech")) {
+                        speechCmd(t, m.optJSONObject("speech"));
+                        return;
                     }
                     if (m.has("scan") && t == cur) {
                         JSONObject sc = m.optJSONObject("scan");
@@ -2417,9 +2607,10 @@ public class MainActivity extends Activity {
     void requestAndroid(String[] perms, GeckoSession.PermissionDelegate.Callback cb) {
         List<String> missing = new ArrayList<>();
         for (String p : perms) {
-            // Position approximative seulement : la position précise n'est jamais demandée.
-            if (Manifest.permission.ACCESS_FINE_LOCATION.equals(p)) p = Manifest.permission.ACCESS_COARSE_LOCATION;
+            // Tu as accepté : le site reçoit ce qu'il demande (position précise comprise, Android te laisse choisir « approximative »).
             if (checkSelfPermission(p) != 0 && !missing.contains(p)) missing.add(p);
+            if (Manifest.permission.ACCESS_FINE_LOCATION.equals(p) && !missing.contains(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != 0) missing.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
         if (missing.isEmpty()) {
             cb.grant();
@@ -2430,11 +2621,22 @@ public class MainActivity extends Activity {
         requestPermissions(missing.toArray(new String[0]), REQ_ANDROID_PERMS);
     }
 
+    private static boolean hasGranted(String[] perms, int[] res, String p) {
+        for (int i = 0; i < perms.length; i++) if (p.equals(perms[i]) && res[i] == 0) return true;
+        return false;
+    }
+
     @Override
     public void onRequestPermissionsResult(int code, @NonNull String[] perms, @NonNull int[] res) {
         if (code == REQ_ANDROID_PERMS && androidCallback != null) {
+            // Accordé si Android a donné l'accès principal (pour la position, l'approximative suffit).
             boolean ok = res.length > 0;
-            for (int r : res) ok &= r == 0;
+            for (int i = 0; i < res.length; i++) {
+                if (res[i] == 0) continue;
+                if (Manifest.permission.ACCESS_FINE_LOCATION.equals(perms[i]) && hasGranted(perms, res, Manifest.permission.ACCESS_COARSE_LOCATION)) continue;
+                if (Manifest.permission.MODIFY_AUDIO_SETTINGS.equals(perms[i])) continue;
+                ok = false;
+            }
             if (ok) androidCallback.grant();
             else androidCallback.reject();
             androidCallback = null;
@@ -2462,6 +2664,11 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (testHook(intent)) return;
+        String nk = intent.getStringExtra(WebNotifs.EXTRA);
+        if (nk != null) {
+            WebNotifs.clicked(nk);
+            return;
+        }
         String u = incomingUrl(intent);
         if (u != null) call("openUrl", u);
     }
@@ -2527,6 +2734,7 @@ public class MainActivity extends Activity {
         boolean pip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
         if (isChangingConfigurations() || pip) return;
         backgrounded = true;
+        stopSpeech();
         for (Tab t : tabs.values()) {
             if (t.s != null && !t.playing) t.s.setActive(false);
         }

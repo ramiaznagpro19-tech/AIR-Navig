@@ -6,3 +6,4 @@ document.getElementById('host').textContent=h;
 const ul=document.getElementById('why');
 (p.get('r')||'').split('|').filter(Boolean).forEach(r=>{const li=document.createElement('li');li.textContent=r;ul.append(li)});
 document.getElementById('sb').href='air://sandbox?u='+encodeURIComponent(url);
+const ow=document.getElementById('ow');if(ow)ow.href='air://allow?u='+encodeURIComponent(url);

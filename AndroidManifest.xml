@@ -6,13 +6,22 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-    <!-- Position approximative seulement (la position précise n'est plus demandée). -->
+    <!-- Position : précise ou approximative (au choix dans la fenêtre d'Android), seulement si tu acceptes pour le site. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <!-- Notifications des sites que tu autorises. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Installation des mises à jour vérifiées (même signature AIR obligatoire). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-    <!-- Fichiers locaux (file://) : demandé seulement si tu actives « Fichiers locaux » dans Autorisations. -->
+    <!-- Fichiers du téléphone (file:///sdcard/…) : demandé seulement quand tu en ouvres un. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+    <!-- Dictée vocale des sites : service de reconnaissance vocale du téléphone. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
+    </queries>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-feature android:name="android.hardware.location" android:required="false"/>

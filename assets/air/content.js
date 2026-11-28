@@ -90,6 +90,7 @@
       p.onMessage.addListener((m) => {
         if (m && m.reader) toggleReader(m.reader);
         if (m && m.probe) { setTimeout(sendScan, 800); setTimeout(sendScan, 2000); }
+        if (m && m.speech) speechEvent(m.speech);
       });
       p.onDisconnect.addListener(() => {
         if (port === p) port = null;
@@ -242,6 +243,61 @@
     window.scrollTo(0, 0);
     send({ reading: 1, title: title });
   }
+
+  /* Dictée vocale : Gecko n'a pas SpeechRecognition sur Android. On le fournit aux sites (recherche vocale,
+   * dictée…) ; la reconnaissance est faite par le service vocal du téléphone, après ton accord pour le micro. */
+  const recs = {};
+  let recSeq = 1;
+  function speechEvent(e) {
+    const r = recs[e.id];
+    if (!r) return;
+    const W = window.wrappedJSObject;
+    let data = { type: e.ev };
+    if (e.ev === 'result' && e.data) {
+      const alts = (e.data.alts || []).map((a) => ({ transcript: String(a.t || ''), confidence: Number(a.c) || 0.9 }));
+      const res = { length: alts.length, isFinal: !!e.data.final };
+      alts.forEach((a, i) => { res[i] = a; });
+      data = { type: 'result', resultIndex: 0, results: { length: 1, 0: res } };
+    } else if (e.ev === 'error') {
+      data = { type: 'error', error: String(e.data || 'aborted'), message: '' };
+    }
+    if (e.ev === 'end') r.active = false;
+    let ev;
+    try { ev = cloneInto(data, W); } catch (x) { return; }
+    try { const h = r.obj['on' + e.ev]; if (typeof h === 'function') h.call(r.obj, ev); } catch (x) { /* erreur du site */ }
+    (r.listeners[e.ev] || []).slice().forEach((fn) => { try { if (typeof fn === 'function') fn.call(r.obj, ev); else if (fn && typeof fn.handleEvent === 'function') fn.handleEvent(ev); } catch (x) { /* erreur du site */ } });
+    if (e.ev === 'end') delete recs[e.id];
+  }
+  function installSpeech() {
+    try {
+      const W = window.wrappedJSObject;
+      if (!W || W.SpeechRecognition || W.webkitSpeechRecognition) return;
+      const make = function () {
+        const id = recSeq++;
+        const obj = new W.Object();
+        obj.lang = ''; obj.continuous = false; obj.interimResults = false; obj.maxAlternatives = 1;
+        ['onresult', 'onerror', 'onend', 'onstart', 'onaudiostart', 'onaudioend', 'onsoundstart', 'onsoundend', 'onspeechstart', 'onspeechend', 'onnomatch'].forEach((k) => { obj[k] = null; });
+        const r = { obj: obj, listeners: {}, active: false };
+        exportFunction(function (type, fn) { type = String(type); (r.listeners[type] = r.listeners[type] || []).push(fn); }, obj, { defineAs: 'addEventListener' });
+        exportFunction(function (type, fn) { const l = r.listeners[String(type)]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } }, obj, { defineAs: 'removeEventListener' });
+        exportFunction(function () {
+          if (r.active) return;
+          r.active = true; recs[id] = r;
+          send({ speech: { op: 'start', id: id, lang: String(obj.lang || document.documentElement.lang || navigator.language || ''), interim: !!obj.interimResults, max: Number(obj.maxAlternatives) || 1, continuous: !!obj.continuous } });
+        }, obj, { defineAs: 'start' });
+        exportFunction(function () { send({ speech: { op: 'stop', id: id } }); }, obj, { defineAs: 'stop' });
+        exportFunction(function () { send({ speech: { op: 'abort', id: id } }); }, obj, { defineAs: 'abort' });
+        return obj;
+      };
+      const ctor = exportFunction(make, W, { defineAs: 'webkitSpeechRecognition' });
+      W.SpeechRecognition = ctor;
+      if (!W.webkitSpeechGrammarList) {
+        const gl = exportFunction(function () { const o = new W.Object(); o.length = 0; exportFunction(function () {}, o, { defineAs: 'addFromString' }); exportFunction(function () {}, o, { defineAs: 'addFromURI' }); return o; }, W, { defineAs: 'webkitSpeechGrammarList' });
+        W.SpeechGrammarList = gl;
+      }
+    } catch (e) { /* page très protégée : pas de dictée */ }
+  }
+  if (/^https?:|^file:/.test(location.protocol)) installSpeech();
 
   function report() { send({ readerable: readerable(), lang: (document.documentElement.getAttribute('lang') || '').slice(0, 20) }); }
 

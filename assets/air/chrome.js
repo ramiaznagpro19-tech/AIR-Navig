@@ -114,12 +114,12 @@ function cleanUrl(url){
 }
 
 /* ===== Détecteur de sites suspects ===== */
-const BRANDS={paypal:['paypal.com','paypal.fr','paypal.me'],apple:['apple.com','icloud.com'],microsoft:['microsoft.com','live.com','office.com','microsoftonline.com','outlook.com','bing.com'],
- amazon:['amazon.fr','amazon.com','amazon.de','amazon.co.uk','media-amazon.com'],facebook:['facebook.com','fb.com','facebook.net'],instagram:['instagram.com'],netflix:['netflix.com'],
+const BRANDS={paypal:['paypal.com','paypal.fr','paypal.me','paypalobjects.com','paypal-community.com','paypal-business.fr'],apple:['apple.com','icloud.com','apple.news','cdn-apple.com','mzstatic.com','icloud-content.com','apple-cloudkit.com'],microsoft:['microsoft.com','live.com','office.com','microsoftonline.com','outlook.com','bing.com','microsoft365.com','office365.com','msn.com','windows.net','windows.com','azure.com','azureedge.net','sharepoint.com','onedrive.com','skype.com','xbox.com','microsoftstore.com','msftauth.net','live.net','microsoftonline-p.com','visualstudio.com','github.com'],
+ amazon:['amazon.fr','amazon.com','amazon.de','amazon.co.uk','media-amazon.com','amazonaws.com','ssl-images-amazon.com','amazon-adsystem.com','primevideo.com','amazonvideo.com','awsstatic.com','a2z.com'],facebook:['facebook.com','fb.com','facebook.net','fbcdn.net','fbsbx.com','messenger.com','meta.com'],instagram:['instagram.com','cdninstagram.com'],netflix:['netflix.com','netflix.net','nflxvideo.net','nflximg.net','nflxext.com'],
  whatsapp:['whatsapp.com','whatsapp.net'],ameli:['ameli.fr'],impots:['impots.gouv.fr'],laposte:['laposte.fr','laposte.net'],colissimo:['colissimo.fr','laposte.fr'],chronopost:['chronopost.fr'],
  antai:['antai.gouv.fr'],creditagricole:['credit-agricole.fr','credit-agricole.com','ca-paris.fr'],labanquepostale:['labanquepostale.fr'],societegenerale:['societegenerale.fr','societegenerale.com'],
- bnpparibas:['bnpparibas','bnpparibas.fr','bnpparibas.com','mabanque.bnpparibas'],boursorama:['boursorama.com','boursobank.com'],binance:['binance.com'],coinbase:['coinbase.com'],
- steam:['steampowered.com','steamcommunity.com'],google:['google.com','google.fr','gstatic.com','googleapis.com','googleusercontent.com','youtube.com']};
+ bnpparibas:['bnpparibas','bnpparibas.fr','bnpparibas.com','mabanque.bnpparibas'],boursorama:['boursorama.com','boursobank.com'],binance:['binance.com','binance.org','binance.info','bnbstatic.com'],coinbase:['coinbase.com'],
+ steam:['steampowered.com','steamcommunity.com','steamstatic.com','steamusercontent.com','steamgames.com','steamdeck.com'],google:['google.com','google.fr','gstatic.com','googleapis.com','googleusercontent.com','youtube.com','googlevideo.com','ytimg.com','ggpht.com','googlesyndication.com','googleadservices.com','googletagmanager.com','google-analytics.com','doubleclick.net','googledrive.com','googlemail.com','withgoogle.com','blogger.com','android.com','gmail.com','goo.gl','g.co']};
 const RISKY_TLD=/\.(zip|mov|xyz|top|click|country|gq|tk|ml|cf|ga|rest|icu|cam|cyou|bond|sbs|monster|quest|buzz|work|loan|win)$/i;
 const KEYWORDS=/(login|log-in|signin|verify|verification|secure|update|account|compte|connexion|identifiant|paiement|payment|colis|livraison|remboursement|suspendu|bloque|wallet|confirm|amende)/i;
 function isLocalHost(h){return h==='localhost'||h.endsWith('.local')||h.endsWith('.localhost')||h==='[::1]'||h==='::1'||/^127\./.test(h)||/^10\./.test(h)||/^192\.168\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||/^169\.254\./.test(h)}
@@ -136,8 +136,13 @@ function assess(url){
     const official=BRANDS[b].some(d=>h===d||h.endsWith('.'+d))||(b==='google'&&/(^|\.)google\.[a-z.]+$/.test(h))||(b==='amazon'&&/(^|\.)amazon\.[a-z.]+$/.test(h));
     if(official)continue;
     const labels=h.split(/[.-]/);
-    const hit=(b.length>=6&&(flat.includes(b)||norm.includes(b)))||labels.includes(b)||(norm!==flat&&norm.split('.').some(l=>l===b));
-    if(hit){score+=3;r.push('Le site utilise le nom « '+b+' » mais ce n’est pas le site officiel.');break}
+    // Fort : le nom exact de la marque comme partie de l'adresse, ou imité avec des chiffres (paypa1, g00gle…).
+    const strong=labels.includes(b)||(norm!==flat&&(norm.split(/[.-]/).includes(b)||norm.includes(b)));
+    // Faible : la marque collée à un autre mot (googlevideo, amazonaws…) : grave seulement avec d'autres signes.
+    const weak=!strong&&b.length>=6&&flat.includes(b);
+    const context=KEYWORDS.test(h+u.pathname)||RISKY_TLD.test(h)||u.protocol==='http:';
+    if(strong||(weak&&context)){score+=3;r.push('Le site utilise le nom « '+b+' » mais ce n’est pas le site officiel.');break}
+    if(weak){score+=1;r.push('Le nom du site contient « '+b+' » sans être le site officiel.');break}
   }
   if(u.protocol==='http:'&&!local){score+=1;r.push('La connexion n’est pas chiffrée (http).')}
   if(RISKY_TLD.test(h)){score+=1;r.push('Extension de domaine très utilisée par les arnaques.')}
@@ -322,6 +327,8 @@ function onAir(uri){
     if(p[0]==='focus') openSearch('');
     if(p[0]==='home') A('go',homeUrl());
     if(p[0]==='sandbox') openSandbox(u.searchParams.get('u')||'');
+    if(p[0]==='allow'){const t=u.searchParams.get('u')||'';const h=host(t);if(!/^https?:/i.test(t)||!h)return;
+      if(confirm('Ouvrir '+h+' quand même ?\n\nAIR Navig le considère comme dangereux. Ne saisis aucun mot de passe ni aucune carte bancaire.')){set.prot.allow.push(h.replace(/^www\./,''));saveSet();A('go',t)}}
     if(p[0]==='openfile') A('openfile');
   }catch(e){}
 }
@@ -722,11 +729,12 @@ function drawHomeSet(){
     segRow('Taille','Logo et nom du moteur.',H.size,[['0.85','Petite'],['1','Normale'],['1.2','Grande']],v=>{H.size=+v;homeChanged(true);drawHomeSet()})
   ));
 }
-const PERMS=[['mic','Micro','Les sites peuvent te demander le micro (appels, dictée). Tu confirmes site par site.'],['cam','Caméra','Les sites peuvent te demander la caméra (visios, photos). Tu confirmes site par site.'],['geo','Position','Les sites peuvent te demander ta position approximative. Tu confirmes site par site.'],
-  ['popups','Fenêtres pop-up','Laisse les sites ouvrir de nouvelles fenêtres.'],
-  ['dl','Téléchargements','Enregistre les fichiers dans le dossier Téléchargements.'],['local','Fichiers locaux (HTML…)','Ouvre tes fichiers HTML depuis le stockage du téléphone (ils ne peuvent jamais lire tes autres fichiers).']];
-if(set.permsV!==2){set.perms=Object.assign({},set.perms||{},{popups:false,local:false});delete set.perms.frames;set.permsV=2;saveSet()}
-set.perms=Object.assign({mic:true,cam:true,geo:true,popups:false,dl:true,local:false},set.perms||{});
+const PERMS=[['mic','Micro','Les sites peuvent te demander le micro (appels, dictée). Tu confirmes site par site.'],['cam','Caméra','Les sites peuvent te demander la caméra (visios, photos). Tu confirmes site par site.'],['geo','Position','Les sites peuvent te demander ta position (précise ou approximative, au choix). Tu confirmes site par site.'],
+  ['popups','Fenêtres pop-up sans demander','Coupé : un site qui ouvre une fenêtre sans que tu cliques te demande d’abord.'],
+  ['dl','Téléchargements','Enregistre les fichiers dans le dossier Téléchargements.'],['local','Fichiers et sites locaux','Ouvre tes fichiers HTML (file://) et tes serveurs locaux. Ils n’ont aucune autorisation au départ : ils te demandent, comme les autres sites.']];
+if(!(set.permsV>=2)){set.perms=Object.assign({},set.perms||{},{popups:false,local:false});delete set.perms.frames;set.permsV=2;saveSet()}
+if(!(set.permsV>=3)){set.perms=Object.assign({},set.perms||{},{local:true});set.permsV=3;saveSet()}
+set.perms=Object.assign({mic:true,cam:true,geo:true,popups:false,dl:true,local:true},set.perms||{});
 function sendPerms(){A('perms',PERMS.map(([k])=>k+'='+(set.perms[k]?1:0)).join(','))}
 function drawPerms(){
   const l=$('#permList');l.innerHTML='';

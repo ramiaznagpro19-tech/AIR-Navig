@@ -79,6 +79,7 @@ final class Engine {
                 .build();
         runtime = GeckoRuntime.create(context.getApplicationContext(), settings);
         runtime.setAutocompleteStorageDelegate(Passwords.get(context));
+        runtime.setWebNotificationDelegate(new WebNotifs(context));
         Addons.init(runtime);
 
         // Après une mise à jour de l'appli, l'extension intégrée (interface, bloqueur…) est réinstallée :
@@ -183,6 +184,12 @@ final class Engine {
         {"media.videocontrols.picture-in-picture.enabled", "true"},
         // Fichiers locaux : listes de dossiers file:// lisibles
         {"network.dir.format", "2"},
+        // Sites locaux en http (192.168.x.x, monpc.local…) : caméra, micro et position peuvent être DEMANDÉS
+        // (sinon Gecko les cache aux pages non chiffrées). Rien n'est accordé sans ton accord.
+        {"media.devices.insecure.enabled", "true"},
+        {"media.getusermedia.insecure.enabled", "true"},
+        {"geo.security.allowinsecure", "true"},
+
     };
 
     /** Écrit le fichier de réglages lu par GeckoView au démarrage du moteur. */
