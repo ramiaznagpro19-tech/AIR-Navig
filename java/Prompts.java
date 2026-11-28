@@ -288,6 +288,13 @@ final class Prompts implements PromptDelegate {
         if (prompt.type != FilePrompt.Type.SINGLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         fileResult = new GeckoResult<>();
         filePrompt = prompt;
+        if (autoPick != null) {  // essais automatiques : fichier choisi d'avance
+            final Intent res = new Intent().setData(Uri.fromFile(new java.io.File(autoPick)));
+            autoPick = null;
+            GeckoResult<PromptResponse> fr = fileResult;
+            act.runOnUiThread(() -> onFileResult(Activity.RESULT_OK, res));
+            return fr;
+        }
         try {
             act.pickerOpen = true;
             act.startActivityForResult(Intent.createChooser(i, null), MainActivity.REQ_FILE);
@@ -301,6 +308,8 @@ final class Prompts implements PromptDelegate {
         }
         return fileResult;
     }
+
+    volatile String autoPick;
 
     void onFileResult(int result, @Nullable Intent data) {
         if (fileResult == null) return;
@@ -340,7 +349,7 @@ final class Prompts implements PromptDelegate {
     }
 
     private Uri copyForUpload(Uri u, String accept) {
-        if (!"content".equals(u.getScheme())) return u;
+        if (!"content".equals(u.getScheme()) && !"file".equals(u.getScheme())) return u;
         String type = act.getContentResolver().getType(u);
         String name = null;
         try (android.database.Cursor c = act.getContentResolver().query(u,
@@ -348,6 +357,7 @@ final class Prompts implements PromptDelegate {
             if (c != null && c.moveToFirst()) name = c.getString(0);
         } catch (Exception ignored) {
         }
+        if (name == null || name.isEmpty()) name = u.getLastPathSegment();
         if (name == null || name.isEmpty()) name = "fichier";
         name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
         java.io.File dir = new java.io.File(act.getCacheDir(), "import/" + System.nanoTime());
