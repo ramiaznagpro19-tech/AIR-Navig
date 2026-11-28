@@ -748,14 +748,9 @@ public class MainActivity extends Activity {
         if ("http".equals(s) || "https".equals(s)) return d.toString();
         if ("content".equals(s)) {
             // Le gestionnaire de fichiers donne l'accès avec le lien (drapeau ou ClipData) : on vérifie qu'il est lisible.
-            try (InputStream in = getContentResolver().openInputStream(d)) {
-                if (in == null) return null;
-            } catch (Exception e) {
-                notice("Ce fichier n'est pas lisible par AIR Navig");
-                return null;
-            }
-            grantedContent.add(d.toString());
-            return d.toString();
+            String local = copyLocal(d);
+            if (local == null) notice("Ce fichier n'est pas lisible par AIR Navig");
+            return local;
         }
         if ("file".equals(s)) {
             allowLocal = true;
@@ -763,6 +758,37 @@ public class MainActivity extends Activity {
             return d.toString();
         }
         return null;
+    }
+
+    /** Le moteur ne lit pas les liens content:// des autres applis : on copie le fichier
+     *  dans le cache de l'appli et on l'ouvre en file://, que le moteur sait lire. */
+    private String copyLocal(Uri d) {
+        String name = null;
+        try (android.database.Cursor c = getContentResolver().query(d,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.isEmpty()) name = d.getLastPathSegment();
+        if (name == null || name.isEmpty()) name = "page.html";
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        String type = getContentResolver().getType(d);
+        if (!name.contains(".")) name += (type != null && type.contains("svg")) ? ".svg"
+                : (type != null && type.contains("xhtml")) ? ".xhtml" : ".html";
+        File dir = new File(getCacheDir(), "locaux/" + Integer.toHexString(d.toString().hashCode()));
+        dir.mkdirs();
+        File out = new File(dir, name);
+        try (InputStream in = getContentResolver().openInputStream(d);
+             OutputStream os = new FileOutputStream(out)) {
+            if (in == null) return null;
+            byte[] b = new byte[65536];
+            int n;
+            while ((n = in.read(b)) > 0) os.write(b, 0, n);
+        } catch (Exception e) {
+            return null;
+        }
+        allowLocal = true;
+        return Uri.fromFile(out).toString();
     }
 
     /** Un fichier du stockage partagé n'est lisible qu'avec l'accès aux fichiers (les fichiers de l'appli, non). */
@@ -2656,8 +2682,9 @@ public class MainActivity extends Activity {
                 getContentResolver().takePersistableUriPermission(d, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (Exception ignored) {
             }
-            grantedContent.add(d.toString());
-            call("openUrl", d.toString());
+            String local = copyLocal(d);
+            if (local != null) call("openUrl", local);
+            else notice("Ce fichier n'est pas lisible par AIR Navig");
         }
     }
 
