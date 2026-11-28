@@ -36,7 +36,17 @@ setTimeout(()=>navigator.geolocation.getCurrentPosition(p=>{s.textContent+=' · 
 </script>
 HTML
 echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#8b7cff"/></svg>' > www/logo.svg
-nohup python3 -m http.server 8080 --directory www > out/serveur.txt 2>&1 &
+cat > out/serveur.py <<'PY'
+import http.server,functools,sys
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length') or 0);b=self.rfile.read(n)
+        msg='RECU %d octets (%s)'%(len(b),self.headers.get('Content-Type','')[:40])
+        print('UPLOAD',msg,flush=True)
+        self.send_response(200);self.send_header('Content-Type','text/plain; charset=utf-8');self.send_header('Access-Control-Allow-Origin','*');self.end_headers();self.wfile.write(msg.encode())
+http.server.ThreadingHTTPServer(('',8080),functools.partial(H,directory='www')).serve_forever()
+PY
+nohup python3 out/serveur.py > out/serveur.txt 2>&1 &
 sleep 2
 A reverse tcp:8080 tcp:8080
 V "http://localhost:8080/"; sleep 12
@@ -57,7 +67,7 @@ cat > www/io.html <<'HTML'
 <p id="s">…</p><a id="h" href="data.txt" download>http</a>
 <script>
 const s=document.getElementById('s');
-f.onchange=()=>{const x=f.files[0];s.textContent='IMPORT : '+f.files.length+' '+(x&&x.name)+' déclaré='+(x&&x.size)+' type='+(x&&x.type);const r=new FileReader();r.onload=()=>{const b=new Uint8Array(r.result);s.textContent+=' · LU='+b.length+' octets début='+Array.from(b.slice(0,4)).map(v=>v.toString(16)).join(' ');const i=new Image();i.src=URL.createObjectURL(x);i.width=120;document.body.appendChild(i);console.log('AIRTEST '+s.textContent)};r.onerror=()=>{s.textContent+=' · LECTURE ERREUR '+r.error;console.log('AIRTEST '+s.textContent)};r.readAsArrayBuffer(x)};
+f.onchange=()=>{const x=f.files[0];s.textContent='IMPORT : '+f.files.length+' '+(x&&x.name)+' déclaré='+(x&&x.size)+' type='+(x&&x.type);const r=new FileReader();r.onload=()=>{const b=new Uint8Array(r.result);s.textContent+=' · LU='+b.length+' octets début='+Array.from(b.slice(0,4)).map(v=>v.toString(16)).join(' ');const i=new Image();i.src=URL.createObjectURL(x);i.width=120;document.body.appendChild(i);console.log('AIRTEST '+s.textContent);const fd=new FormData();fd.append('f',x);fetch('/up',{method:'POST',body:fd}).then(q=>q.text()).then(t=>{s.textContent+=' · SERVEUR '+t;console.log('AIRTEST '+s.textContent)}).catch(e=>{s.textContent+=' · ENVOI ERREUR '+e;console.log('AIRTEST '+s.textContent)})};r.onerror=()=>{s.textContent+=' · LECTURE ERREUR '+r.error;console.log('AIRTEST '+s.textContent)};r.readAsArrayBuffer(x)};
 setTimeout(()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['bonjour'],{type:'text/plain'}));a.download='export-blob.txt';document.body.appendChild(a);a.click();s.textContent='blob lancé'},2000);
 setTimeout(()=>{h.click();s.textContent+=' · http lancé'},9000);
 </script>
@@ -71,10 +81,11 @@ tap_text "Toujours pour ce site" || tap_text "TOUJOURS POUR CE SITE"; sleep 4
 A shell ls -l /sdcard/Download/ > out/telechargements.txt 2>&1
 python3 - <<'PY'
 import zlib,struct
-w=h=64
-raw=b''.join(b'\x00'+bytes([255,(x*4)%256,0])*w for x in range(h))
+w=h=1400
+import os
+raw=b''.join(b'\x00'+os.urandom(3*w) for x in range(h))
 def ch(t,d):return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
-open('out/photo-test.png','wb').write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+ch(b'IDAT',zlib.compress(raw))+ch(b'IEND',b''))
+open('out/photo-test.png','wb').write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+ch(b'IDAT',zlib.compress(raw,1))+ch(b'IEND',b''))
 PY
 ls -l out/photo-test.png
 A push out/photo-test.png /sdcard/Download/photo-test.png
@@ -82,6 +93,7 @@ T "pick:/sdcard/Download/photo-test.png"; sleep 2
 A shell input tap 160 150; sleep 4
 shot 00f-import-demande
 tap_text "Autoriser cette fois" || tap_text "AUTORISER CETTE FOIS"; sleep 6
+sleep 6
 shot 00g-import-resultat
 T "sandbox:https://fr.wikipedia.org/wiki/Marseille"; sleep 20
 shot 01b-bac-a-sable
