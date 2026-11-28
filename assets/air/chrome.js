@@ -731,7 +731,7 @@ function drawHomeSet(){
 }
 const PERMS=[['mic','Micro','Les sites peuvent te demander le micro (appels, dictée). Tu confirmes site par site.'],['cam','Caméra','Les sites peuvent te demander la caméra (visios, photos). Tu confirmes site par site.'],['geo','Position','Les sites peuvent te demander ta position (précise ou approximative, au choix). Tu confirmes site par site.'],
   ['popups','Fenêtres pop-up sans demander','Coupé : un site qui ouvre une fenêtre sans que tu cliques te demande d’abord.'],
-  ['dl','Téléchargements','Enregistre les fichiers dans le dossier Téléchargements.'],['local','Fichiers et sites locaux','Ouvre tes fichiers HTML (file://) et tes serveurs locaux. Ils n’ont aucune autorisation au départ : ils te demandent, comme les autres sites.']];
+  ['dl','Téléchargements et imports','Chaque site te demande avant d’enregistrer (exporter) un fichier ou d’en importer un. Tu acceptes une fois ou toujours.'],['local','Fichiers et sites locaux','Ouvre tes fichiers HTML (file://) et tes serveurs locaux. Ils n’ont aucune autorisation au départ : ils te demandent, comme les autres sites.']];
 if(!(set.permsV>=2)){set.perms=Object.assign({},set.perms||{},{popups:false,local:false});delete set.perms.frames;set.permsV=2;saveSet()}
 if(!(set.permsV>=3)){set.perms=Object.assign({},set.perms||{},{local:true});set.permsV=3;saveSet()}
 set.perms=Object.assign({mic:true,cam:true,geo:true,popups:false,dl:true,local:true},set.perms||{});

@@ -1565,7 +1565,13 @@ public class MainActivity extends Activity {
                     return GeckoResult.allow();
                 case "data":
                     // Seulement la page d'erreur d'AIR Navig (jamais une page data: ouverte par un site).
-                    return t.errUrl != null && url.startsWith("data:text/html;charset=utf-8;base64,") ? GeckoResult.allow() : GeckoResult.deny();
+                    if (t.errUrl != null && url.startsWith("data:text/html;charset=utf-8;base64,")) return GeckoResult.allow();
+                    // Fichier exporté par la page (data:…) : on propose de l'enregistrer (sauf une page HTML, jamais affichée).
+                    if (!url.regionMatches(true, 5, "text/html", 0, 9)) {
+                        final String du = url;
+                        ui.post(() -> saveDataUrl(du));
+                    }
+                    return GeckoResult.deny();
                 case "javascript":
                 case "resource":
                 case "chrome":
@@ -1883,10 +1889,6 @@ public class MainActivity extends Activity {
     }
 
     private void downloadUrl(String url) {
-        if (!allowDownloads) {
-            call("onDlBlocked", url);
-            return;
-        }
         try {
             DownloadManager.Request q = new DownloadManager.Request(Uri.parse(url));
             String name = fileName(url, null, null);
@@ -2485,11 +2487,6 @@ public class MainActivity extends Activity {
             Addons.install(r.uri);
             return;
         }
-        if (!allowDownloads) {
-            call("onDlBlocked", r.uri);
-            closeQuietly(r.body);
-            return;
-        }
         final Uri u = Uri.parse(r.uri);
         final String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
         final boolean web = "https".equals(sc) || "http".equals(sc);
@@ -2518,6 +2515,25 @@ public class MainActivity extends Activity {
             if (allow) saveDownload(r, u, sc, web, local, name, type);
             else closeQuietly(r.body);
         }, () -> closeQuietly(r.body));
+    }
+
+    /** Export d'une page en data: : décodé puis enregistré comme un téléchargement (après ta permission). */
+    private void saveDataUrl(String url) {
+        try {
+            int comma = url.indexOf(',');
+            if (comma < 0) return;
+            String meta = url.substring(5, comma);
+            String payload = url.substring(comma + 1);
+            byte[] bytes = meta.toLowerCase(Locale.ROOT).endsWith(";base64")
+                    ? android.util.Base64.decode(java.net.URLDecoder.decode(payload, "UTF-8"), android.util.Base64.DEFAULT)
+                    : java.net.URLDecoder.decode(payload.replace("+", "%2B"), "UTF-8").getBytes(StandardCharsets.UTF_8);
+            String mime = meta.split(";")[0];
+            if (mime.isEmpty()) mime = "text/plain";
+            download(new WebResponse.Builder("data:" + mime).addHeader("Content-Type", mime)
+                    .body(new java.io.ByteArrayInputStream(bytes)).build());
+        } catch (Exception e) {
+            notice("Export impossible");
+        }
     }
 
     private void saveDownload(final WebResponse r, final Uri u, final String sc, final boolean web, final boolean local,
@@ -2699,6 +2715,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        pickerOpen = false;
         if (code == REQ_FILE) {
             prompts.onFileResult(result, data);
         } else if (code == REQ_OPEN && result == RESULT_OK && data != null && data.getData() != null) {
@@ -2781,12 +2798,14 @@ public class MainActivity extends Activity {
         Log.i(TAG, "arrière-plan : " + freed + " onglet(s) libéré(s) de la mémoire");
     };
     private boolean backgrounded;
+    volatile boolean pickerOpen;
 
     @Override
     protected void onStop() {
         super.onStop();
         boolean pip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
         if (isChangingConfigurations() || pip) return;
+        if (pickerOpen) return;  // sélecteur de fichiers ouvert : la page attend le fichier
         backgrounded = true;
         stopSpeech();
         for (Tab t : tabs.values()) {

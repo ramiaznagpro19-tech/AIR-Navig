@@ -289,8 +289,10 @@ final class Prompts implements PromptDelegate {
         fileResult = new GeckoResult<>();
         filePrompt = prompt;
         try {
+            act.pickerOpen = true;
             act.startActivityForResult(Intent.createChooser(i, null), MainActivity.REQ_FILE);
         } catch (Exception e) {
+            act.pickerOpen = false;
             GeckoResult<PromptResponse> r = fileResult;
             fileResult = null;
             filePrompt = null;
@@ -316,9 +318,51 @@ final class Prompts implements PromptDelegate {
         } else if (data.getData() != null) {
             uris.add(data.getData());
         }
-        if (uris.isEmpty()) r.complete(p.dismiss());
-        else if (p.type != FilePrompt.Type.SINGLE) r.complete(p.confirm(act, uris.toArray(new Uri[0])));
-        else r.complete(p.confirm(act, uris.get(0)));
+        if (uris.isEmpty()) {
+            r.complete(p.dismiss());
+            return;
+        }
+        // Le moteur lit mal les liens content:// : on copie chaque fichier choisi dans un dossier lisible.
+        new Thread(() -> {
+            List<Uri> files = new ArrayList<>();
+            for (Uri u : uris) files.add(copyForUpload(u));
+            act.runOnUiThread(() -> {
+                try {
+                    if (p.type != FilePrompt.Type.SINGLE) r.complete(p.confirm(act, files.toArray(new Uri[0])));
+                    else r.complete(p.confirm(act, files.get(0)));
+                } catch (Exception e) {
+                    act.notice("Import impossible");
+                    r.complete(p.dismiss());
+                }
+            });
+        }).start();
+    }
+
+    private Uri copyForUpload(Uri u) {
+        if (!"content".equals(u.getScheme())) return u;
+        String name = null;
+        try (android.database.Cursor c = act.getContentResolver().query(u,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.isEmpty()) name = "fichier";
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        java.io.File base = act.getExternalCacheDir();
+        if (base == null) base = act.getCacheDir();
+        java.io.File dir = new java.io.File(base, "import/" + System.nanoTime());
+        dir.mkdirs();
+        java.io.File out = new java.io.File(dir, name);
+        try (java.io.InputStream in = act.getContentResolver().openInputStream(u);
+             java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+            if (in == null) return u;
+            byte[] b = new byte[65536];
+            int n;
+            while ((n = in.read(b)) > 0) os.write(b, 0, n);
+            return Uri.fromFile(out);
+        } catch (Exception e) {
+            return u;
+        }
     }
 
     /** Fenêtres surgissantes : selon le réglage « Fenêtres pop-up ». */
