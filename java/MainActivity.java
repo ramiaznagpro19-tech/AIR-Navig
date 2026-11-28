@@ -2576,10 +2576,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (permDialog != null && permDialog.isShowing()) permDialog.dismiss();
-        String host = Uri.parse(origin).getHost();
+        String host = "file://".equals(origin) ? null : Uri.parse(origin).getHost();
+        String who = "file://".equals(origin) ? "Ce fichier local" : (host == null || host.isEmpty() ? origin : host);
         final boolean[] done = {false};
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle((host == null ? origin : host) + " demande l'accès")
+                .setTitle(who + " demande l'accès")
                 .setMessage("Ce site veut utiliser : " + what + ".\n\nN'accepte que si tu fais confiance à ce site.")
                 .setPositiveButton("Autoriser cette fois", (d, w) -> {
                     done[0] = true;
