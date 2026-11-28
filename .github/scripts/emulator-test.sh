@@ -49,6 +49,31 @@ A push www/logo.svg /sdcard/Download/logo.svg
 A shell appops set app.airnavig MANAGE_EXTERNAL_STORAGE allow
 A shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/air-test.html" -t text/html app.airnavig; sleep 12
 shot 00c-fichier-local
+# --- Import / export ---
+cat > www/io.html <<'HTML'
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Import export</title><body style="margin:0;font:18px sans-serif">
+<input id="f" type="file" style="display:block;width:100%;height:55vh;background:#335;color:#fff">
+<p id="s">…</p><a id="h" href="data.txt" download>http</a>
+<script>
+const s=document.getElementById('s');
+f.onchange=()=>{s.textContent='IMPORT OK : '+f.files.length+' '+(f.files[0]&&f.files[0].name)};
+setTimeout(()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['bonjour'],{type:'text/plain'}));a.download='export-blob.txt';document.body.appendChild(a);a.click();s.textContent='blob lancé'},2000);
+setTimeout(()=>{h.click();s.textContent+=' · http lancé'},9000);
+</script>
+HTML
+echo "fichier servi" > www/data.txt
+V "http://localhost:8080/io.html"; sleep 6
+shot 00d-export-demande
+tap_text "Toujours pour ce site" || tap_text "TOUJOURS POUR CE SITE"; sleep 6
+shot 00e-export-2
+tap_text "Toujours pour ce site" || tap_text "TOUJOURS POUR CE SITE"; sleep 4
+A shell ls -l /sdcard/Download/ > out/telechargements.txt 2>&1
+A shell input tap 160 150; sleep 4
+shot 00f-import-demande
+tap_text "Autoriser cette fois" || tap_text "AUTORISER CETTE FOIS"; sleep 5
+shot 00g-import-selecteur
+A shell input keyevent KEYCODE_BACK; sleep 3
 T "sandbox:https://fr.wikipedia.org/wiki/Marseille"; sleep 20
 shot 01b-bac-a-sable
 A shell input keyevent KEYCODE_BACK; sleep 3

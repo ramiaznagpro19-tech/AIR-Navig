@@ -250,8 +250,29 @@ final class Prompts implements PromptDelegate {
     @Nullable
     @Override
     public GeckoResult<PromptResponse> onFilePrompt(@NonNull GeckoSession session, @NonNull FilePrompt prompt) {
-        if (gone() || prompt.type == FilePrompt.Type.FOLDER) return GeckoResult.fromValue(prompt.dismiss());
+        if (gone()) return GeckoResult.fromValue(prompt.dismiss());
+        // Importer un fichier : rien par défaut, on demande au site (une fois ou toujours).
+        final String origin = Perms.origin(act.currentUrl());
+        Boolean d = act.siteDecision(origin + "|upload");
+        if (Boolean.FALSE.equals(d)) return GeckoResult.fromValue(prompt.dismiss());
+        if (Boolean.TRUE.equals(d)) return openPicker(prompt);
+        final GeckoResult<PromptResponse> res = new GeckoResult<>();
+        act.askSite(origin, prompt.type == FilePrompt.Type.FOLDER ? "importer un dossier de ton téléphone"
+                        : prompt.type == FilePrompt.Type.MULTIPLE ? "importer des fichiers de ton téléphone" : "importer un fichier de ton téléphone",
+                (allow, remember) -> {
+                    if (remember) act.rememberSite(origin + "|upload", allow);
+                    if (!allow) res.complete(prompt.dismiss());
+                    else openPicker(prompt).accept(res::complete, e -> res.complete(prompt.dismiss()));
+                }, () -> res.complete(prompt.dismiss()));
+        return res;
+    }
+
+    private GeckoResult<PromptResponse> openPicker(@NonNull FilePrompt prompt) {
         if (fileResult != null) fileResult.complete(filePrompt.dismiss());
+        if (prompt.type == FilePrompt.Type.FOLDER) {
+            // Android ne donne pas un dossier au moteur : on laisse choisir plusieurs fichiers à la place.
+            act.notice("Choisis les fichiers du dossier à importer");
+        }
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         String[] mimes = prompt.mimeTypes;
@@ -264,7 +285,7 @@ final class Prompts implements PromptDelegate {
                 if (!ok.isEmpty()) i.putExtra(Intent.EXTRA_MIME_TYPES, ok.toArray(new String[0]));
             }
         }
-        if (prompt.type == FilePrompt.Type.MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        if (prompt.type != FilePrompt.Type.SINGLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         fileResult = new GeckoResult<>();
         filePrompt = prompt;
         try {
@@ -296,7 +317,7 @@ final class Prompts implements PromptDelegate {
             uris.add(data.getData());
         }
         if (uris.isEmpty()) r.complete(p.dismiss());
-        else if (p.type == FilePrompt.Type.MULTIPLE) r.complete(p.confirm(act, uris.toArray(new Uri[0])));
+        else if (p.type != FilePrompt.Type.SINGLE) r.complete(p.confirm(act, uris.toArray(new Uri[0])));
         else r.complete(p.confirm(act, uris.get(0)));
     }
 

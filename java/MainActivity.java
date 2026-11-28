@@ -2471,6 +2471,7 @@ public class MainActivity extends Activity {
     /* ======================= Téléchargements ======================= */
 
     private void download(final WebResponse r) {
+        Log.i("AIRNavig", "téléchargement reçu : " + r.uri + " corps=" + (r.body != null));
         String disp = header(r, "content-disposition");
         String mime = header(r, "content-type");
         if (mime != null && mime.contains(";")) mime = mime.substring(0, mime.indexOf(';')).trim();
@@ -2489,17 +2490,39 @@ public class MainActivity extends Activity {
             closeQuietly(r.body);
             return;
         }
-        Uri u = Uri.parse(r.uri);
-        String sc = u.getScheme();
-        boolean web = "https".equals(sc) || "http".equals(sc);
-        if (!web && !"blob".equals(sc) && !"data".equals(sc)) {
+        final Uri u = Uri.parse(r.uri);
+        final String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+        final boolean web = "https".equals(sc) || "http".equals(sc);
+        final boolean local = "file".equals(sc) || "content".equals(sc);
+        if (!web && !local && !"blob".equals(sc) && !"data".equals(sc)) {
             call("onNotice", "Téléchargement non pris en charge pour ce type de lien");
             closeQuietly(r.body);
             return;
         }
-        final String name = fileName(web ? r.uri : "telechargement", disp, mime);
+        final String name = fileName(web || local ? r.uri : "telechargement", disp, mime);
+        // Enregistrer un fichier : rien par défaut, on demande au site (une fois ou toujours).
+        final String origin = Perms.origin(currentUrl());
         final String type = mime;
-        if (Build.VERSION.SDK_INT >= 29 && r.body != null) {
+        Boolean dec = siteDecision(origin + "|dl");
+        if (Boolean.FALSE.equals(dec)) {
+            closeQuietly(r.body);
+            notice("Téléchargement refusé pour ce site");
+            return;
+        }
+        if (Boolean.TRUE.equals(dec)) {
+            saveDownload(r, u, sc, web, local, name, type);
+            return;
+        }
+        askSite(origin, "enregistrer un fichier sur ton téléphone : « " + name + " »", (allow, remember) -> {
+            if (remember) rememberSite(origin + "|dl", allow);
+            if (allow) saveDownload(r, u, sc, web, local, name, type);
+            else closeQuietly(r.body);
+        }, () -> closeQuietly(r.body));
+    }
+
+    private void saveDownload(final WebResponse r, final Uri u, final String sc, final boolean web, final boolean local,
+                              final String name, final String type) {
+        if (Build.VERSION.SDK_INT >= 29 && (r.body != null || local)) {
             // Le fichier reçu par Gecko est écrit directement dans « Téléchargements ».
             new Thread(() -> {
                 try {
@@ -2509,7 +2532,9 @@ public class MainActivity extends Activity {
                     v.put(MediaStore.Downloads.IS_PENDING, 1);
                     Uri dst = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                     if (dst == null) throw new IllegalStateException();
-                    try (InputStream in = r.body; OutputStream out = getContentResolver().openOutputStream(dst)) {
+                    InputStream src = r.body != null ? r.body
+                            : "file".equals(sc) ? new java.io.FileInputStream(u.getPath()) : getContentResolver().openInputStream(u);
+                    try (InputStream in = src; OutputStream out = getContentResolver().openOutputStream(dst)) {
                         if (out == null) throw new IllegalStateException();
                         byte[] buf = new byte[64 * 1024];
                         int n;
@@ -2520,6 +2545,7 @@ public class MainActivity extends Activity {
                     getContentResolver().update(dst, v, null, null);
                     notice("Téléchargement terminé : " + name);
                 } catch (Exception e) {
+                    Log.w("AIRNavig", "téléchargement : " + e);
                     notice("Téléchargement impossible");
                 }
             }).start();
