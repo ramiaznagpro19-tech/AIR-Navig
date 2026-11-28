@@ -380,7 +380,7 @@ final class Prompts implements PromptDelegate {
             }
         }
         android.util.Log.i("AIRNavig", "import : " + out.getName() + " " + out.length() + " octets (" + type + ")");
-        return Uri.fromFile(out);
+        return out.length() > 0 ? Uri.fromFile(out) : u;  // copie vide : on garde le lien d'origine
     }
 
     /** Fenêtres surgissantes : selon le réglage « Fenêtres pop-up ». */
