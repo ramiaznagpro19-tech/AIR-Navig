@@ -89,12 +89,23 @@ open('out/photo-test.png','wb').write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pac
 PY
 ls -l out/photo-test.png
 A push out/photo-test.png /sdcard/Download/photo-test.png
-T "pick:/sdcard/Download/photo-test.png"; sleep 2
+A shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/photo-test.png
 A shell input tap 160 150; sleep 4
 shot 00f-import-demande
 tap_text "Autoriser cette fois" || tap_text "AUTORISER CETTE FOIS"; sleep 6
-sleep 6
-shot 00g-import-resultat
+shot 00g-selecteur-android
+# Vrai sélecteur d'Android : on choisit la photo comme un utilisateur
+if ! tap_text "photo-test.png"; then
+  A shell input keyevent KEYCODE_MENU
+  A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; A shell cat /sdcard/ui.xml > out/ui-selecteur.xml
+  b=$(grep -o 'content-desc="Show roots"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' out/ui-selecteur.xml | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)
+  [ -n "$b" ] && { set -- $(echo "$b" | tr '[],' '   '); A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 3; }
+  tap_text "Downloads" || tap_text "Téléchargements"; sleep 4
+  shot 00h-selecteur-telechargements
+  tap_text "photo-test.png"
+fi
+sleep 12
+shot 00i-import-resultat
 T "sandbox:https://fr.wikipedia.org/wiki/Marseille"; sleep 20
 shot 01b-bac-a-sable
 A shell input keyevent KEYCODE_BACK; sleep 3

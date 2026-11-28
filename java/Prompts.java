@@ -273,7 +273,8 @@ final class Prompts implements PromptDelegate {
             // Android ne donne pas un dossier au moteur : on laisse choisir plusieurs fichiers à la place.
             act.notice("Choisis les fichiers du dossier à importer");
         }
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        // Sélecteur de fichiers d'Android (le même que les autres applis : Récents, Téléchargements, Galerie, Drive…).
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         String[] mimes = prompt.mimeTypes;
         if (mimes != null && mimes.length == 1 && mimes[0] != null && mimes[0].contains("/")) i.setType(mimes[0]);
@@ -297,7 +298,8 @@ final class Prompts implements PromptDelegate {
         }
         try {
             act.pickerOpen = true;
-            act.startActivityForResult(Intent.createChooser(i, null), MainActivity.REQ_FILE);
+            if (i.resolveActivity(act.getPackageManager()) == null) i.setAction(Intent.ACTION_GET_CONTENT);
+            act.startActivityForResult(i, MainActivity.REQ_FILE);
         } catch (Exception e) {
             act.pickerOpen = false;
             GeckoResult<PromptResponse> r = fileResult;
