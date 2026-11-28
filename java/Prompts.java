@@ -325,7 +325,8 @@ final class Prompts implements PromptDelegate {
         // Le moteur lit mal les liens content:// : on copie chaque fichier choisi dans un dossier lisible.
         new Thread(() -> {
             List<Uri> files = new ArrayList<>();
-            for (Uri u : uris) files.add(copyForUpload(u));
+            String acc = p.mimeTypes == null ? "" : String.join(",", p.mimeTypes).toLowerCase(Locale.ROOT);
+            for (Uri u : uris) files.add(copyForUpload(u, acc));
             act.runOnUiThread(() -> {
                 try {
                     if (p.type != FilePrompt.Type.SINGLE) r.complete(p.confirm(act, files.toArray(new Uri[0])));
@@ -338,8 +339,9 @@ final class Prompts implements PromptDelegate {
         }).start();
     }
 
-    private Uri copyForUpload(Uri u) {
+    private Uri copyForUpload(Uri u, String accept) {
         if (!"content".equals(u.getScheme())) return u;
+        String type = act.getContentResolver().getType(u);
         String name = null;
         try (android.database.Cursor c = act.getContentResolver().query(u,
                 new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -348,9 +350,7 @@ final class Prompts implements PromptDelegate {
         }
         if (name == null || name.isEmpty()) name = "fichier";
         name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        java.io.File base = act.getExternalCacheDir();
-        if (base == null) base = act.getCacheDir();
-        java.io.File dir = new java.io.File(base, "import/" + System.nanoTime());
+        java.io.File dir = new java.io.File(act.getCacheDir(), "import/" + System.nanoTime());
         dir.mkdirs();
         java.io.File out = new java.io.File(dir, name);
         try (java.io.InputStream in = act.getContentResolver().openInputStream(u);
@@ -359,10 +359,28 @@ final class Prompts implements PromptDelegate {
             byte[] b = new byte[65536];
             int n;
             while ((n = in.read(b)) > 0) os.write(b, 0, n);
-            return Uri.fromFile(out);
         } catch (Exception e) {
             return u;
         }
+        // Photos HEIC/HEIF (appareils Samsung, iPhone…) : le moteur ne sait pas les afficher et les sites
+        // non plus, d'où une image noire. Comme Chrome, on envoie une copie JPEG, sauf si le site accepte le HEIC.
+        String low = name.toLowerCase(Locale.ROOT);
+        boolean heic = (type != null && (type.contains("heic") || type.contains("heif"))) || low.endsWith(".heic") || low.endsWith(".heif");
+        if (heic && !accept.contains("heic") && !accept.contains("heif") && android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                android.graphics.Bitmap bmp = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(out));
+                java.io.File jpg = new java.io.File(dir, name.replaceAll("(?i)\\.hei[cf]$", "") + ".jpg");
+                try (java.io.OutputStream os = new java.io.FileOutputStream(jpg)) {
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os);
+                }
+                bmp.recycle();
+                out.delete();
+                return Uri.fromFile(jpg);
+            } catch (Exception ignored) {
+            }
+        }
+        android.util.Log.i("AIRNavig", "import : " + out.getName() + " " + out.length() + " octets (" + type + ")");
+        return Uri.fromFile(out);
     }
 
     /** Fenêtres surgissantes : selon le réglage « Fenêtres pop-up ». */
