@@ -107,7 +107,8 @@ fi
 sleep 12
 shot 00i-import-resultat
 # Vidéo importée : lecture, image sur canvas 2D et WebGL (éditeurs vidéo)
-ffmpeg -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart www/test.mp4 || echo "pas de ffmpeg"
+pip install -q imageio-ffmpeg >/dev/null 2>&1; FF=$(python3 -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())" 2>/dev/null || echo ffmpeg)
+$FF -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart www/test.mp4 || echo "pas de ffmpeg"
 ls -l www/test.mp4
 cat > www/video.html <<'HTML'
 <!doctype html><meta name=viewport content="width=device-width"><body style="margin:0;font:14px sans-serif">
@@ -129,6 +130,17 @@ HTML
 V "http://localhost:8080/video.html"; sleep 4
 tap_text "Autoriser cette fois" || true; sleep 9
 shot 00j-video
+# Même chose sur une page locale file:// avec import du fichier (comme un éditeur vidéo local)
+sed -e 's#<video id=v#<input type=file id=f accept="video/*" style="font-size:20px"><br><video id=v#' \
+    -e "s#fetch('test.mp4').then(r=>r.blob()).then(b=>{v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e))});#document.getElementById('f').onchange=e=>{const b=e.target.files[0];L('fichier '+b.name+' '+b.size+' '+b.type);v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e));setTimeout(T,5000)};#" \
+    -e 's#^setTimeout(()=>{#function T(){#' -e 's#^},5000);#}#' www/video.html > www/video-local.html
+A push www/test.mp4 /sdcard/Download/test-video.mp4
+A push www/video-local.html /sdcard/Download/video-local.html
+V "file:///sdcard/Download/video-local.html"; sleep 5
+T "pick:/sdcard/Download/test-video.mp4"; sleep 2
+A shell input tap 60 40; sleep 3
+tap_text "Autoriser cette fois" || true; sleep 12
+shot 00k-video-local
 T "sandbox:https://fr.wikipedia.org/wiki/Marseille"; sleep 20
 shot 01b-bac-a-sable
 A shell input keyevent KEYCODE_BACK; sleep 3
