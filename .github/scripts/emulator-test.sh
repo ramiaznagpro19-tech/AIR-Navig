@@ -130,6 +130,20 @@ HTML
 V "http://localhost:8080/video.html"; sleep 4
 tap_text "Autoriser cette fois" || true; sleep 9
 shot 00j-video
+# Image vidéo sur canvas noire : on essaie plusieurs réglages du moteur (fichier de config GeckoView, appli debug)
+for variante in "media.android-media-codec.preferred: false" "media.hardware-video-decoding.enabled: false" "gfx.webrender.software: true" "media.android-media-codec.enabled: false"; do
+  printf 'prefs:\n  %s\n' "$variante" > out/cfg.yaml
+  A push out/cfg.yaml /data/local/tmp/app.airnavig-geckoview-config.yaml
+  A shell am force-stop app.airnavig; sleep 2
+  A shell am start -n app.airnavig/.MainActivity; sleep 25
+  A logcat -d | grep -c "AIRTEST VIDEO" > /dev/null
+  echo "=== VARIANTE $variante" >> out/variantes.txt
+  A shell log -t AIRTEST "VARIANTE $variante"
+  V "http://localhost:8080/video.html"; sleep 14
+  shot "00v-$(echo $variante | cut -d: -f1 | tr . -)"
+done
+A shell rm /data/local/tmp/app.airnavig-geckoview-config.yaml
+A shell am force-stop app.airnavig; sleep 2; A shell am start -n app.airnavig/.MainActivity; sleep 20
 # Même chose sur une page locale file:// avec import du fichier (comme un éditeur vidéo local)
 sed -e 's#<video id=v#<input type=file id=f accept="video/*" style="font-size:20px"><br><video id=v#' \
     -e "s#fetch('test.mp4').then(r=>r.blob()).then(b=>{v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e))});#document.getElementById('f').onchange=e=>{const b=e.target.files[0];L('fichier '+b.name+' '+b.size+' '+b.type);v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e));setTimeout(T,5000)};#" \
