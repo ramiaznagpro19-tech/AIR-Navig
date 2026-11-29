@@ -136,7 +136,7 @@ for c in "vp8:libvpx:webm" "vp9:libvpx-vp9:webm"; do
   $FF -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 6 -c:v $enc -b:v 1M -deadline realtime -cpu-used 8 www/test-$n.webm || echo "encodage $n raté"
   sed "s#fetch('test.mp4')#fetch('test-$n.webm')#" www/video.html > www/video-$n.html
 done
-for pr in "media.android-media-codec.preferred: false" "media.android-media-codec.enabled: false"; do
+for pr in "media.android-media-codec.preferred=false" "media.android-media-codec.enabled=false" "gfx.webrender.software=true;media.android-media-codec.preferred=false"; do
   T "pref:$pr"; sleep 2; A shell am force-stop app.airnavig; sleep 2; A shell am start -n app.airnavig/.MainActivity; sleep 25
   for n in vp8 vp9 mp4; do
     A shell log -t AIRTEST "VARIANTE $pr / $n"

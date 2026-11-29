@@ -2757,7 +2757,7 @@ public class MainActivity extends Activity {
         else if (t.startsWith("pick:")) prompts.autoPick = t.substring(5);
         else if (t.startsWith("pref:")) {
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(getFilesDir(), "prefs-essai.txt"))) {
-                o.write(t.substring(5).getBytes(StandardCharsets.UTF_8));
+                o.write(t.substring(5).replace("=", ": ").replace(";", "\n").getBytes(StandardCharsets.UTF_8));
             } catch (Exception ignored) {
             }
         }
