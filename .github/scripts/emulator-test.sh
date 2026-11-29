@@ -131,14 +131,21 @@ V "http://localhost:8080/video.html"; sleep 4
 tap_text "Autoriser cette fois" || true; sleep 9
 shot 00j-video
 # Même test avec d'autres formats (VP8, VP9, AV1 décodés par le moteur lui-même)
-for c in "vp8:libvpx:webm" "vp9:libvpx-vp9:webm" "av1:libaom-av1:webm"; do
+for c in "vp8:libvpx:webm" "vp9:libvpx-vp9:webm"; do
   n=${c%%:*}; enc=$(echo $c | cut -d: -f2)
   $FF -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 6 -c:v $enc -b:v 1M -deadline realtime -cpu-used 8 www/test-$n.webm || echo "encodage $n raté"
   sed "s#fetch('test.mp4')#fetch('test-$n.webm')#" www/video.html > www/video-$n.html
-  A shell log -t AIRTEST "VARIANTE $n"
-  V "http://localhost:8080/video-$n.html"; sleep 14
-  shot "00v-$n"
 done
+for pr in "media.android-media-codec.preferred: false" "media.android-media-codec.enabled: false"; do
+  T "pref:$pr"; sleep 2; A shell am force-stop app.airnavig; sleep 2; A shell am start -n app.airnavig/.MainActivity; sleep 25
+  for n in vp8 vp9 mp4; do
+    A shell log -t AIRTEST "VARIANTE $pr / $n"
+    if [ $n = mp4 ]; then V "http://localhost:8080/video.html"; else V "http://localhost:8080/video-$n.html"; fi
+    sleep 14
+    A shell log -t AIRTEST "FIN $n"
+  done
+done
+T "pref:"; sleep 2; A shell am force-stop app.airnavig; sleep 2; A shell am start -n app.airnavig/.MainActivity; sleep 20
 # Même chose sur une page locale file:// avec import du fichier (comme un éditeur vidéo local)
 sed -e 's#<video id=v#<input type=file id=f accept="video/*" style="font-size:20px"><br><video id=v#' \
     -e "s#fetch('test.mp4').then(r=>r.blob()).then(b=>{v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e))});#document.getElementById('f').onchange=e=>{const b=e.target.files[0];L('fichier '+b.name+' '+b.size+' '+b.type);v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e));setTimeout(T,5000)};#" \
