@@ -2755,6 +2755,12 @@ public class MainActivity extends Activity {
         else if (t.startsWith("type:")) toJs("go(" + JSONObject.quote(t.substring(5)) + ")");
         else if (t.startsWith("install:")) Addons.install(t.substring(8));
         else if (t.startsWith("pick:")) prompts.autoPick = t.substring(5);
+        else if (t.startsWith("pref:")) {
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(getFilesDir(), "prefs-essai.txt"))) {
+                o.write(t.substring(5).getBytes(StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+            }
+        }
         else if (t.startsWith("tapext:")) toJs("(document.querySelectorAll('#extBtns .xb')[" + Integer.parseInt(t.substring(7)) + "]||{click(){}}).click()");
         else {
             int i = t.indexOf(':');

@@ -199,6 +199,16 @@ final class Engine {
         y.append("env:\n  MOZ_CRASHREPORTER_DISABLE: '1'\n  MOZ_CRASHREPORTER_NO_REPORT: '1'\n");
         y.append("prefs:\n");
         for (String[] p : PRIVACY_PREFS) y.append("  ").append(p[0]).append(": ").append(p[1]).append('\n');
+        // Essais (appli debug seulement) : réglages supplémentaires écrits par le crochet de test.
+        if ((context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            java.io.File extra = new java.io.File(context.getFilesDir(), "prefs-essai.txt");
+            if (extra.exists()) try {
+                for (String l : new String(java.nio.file.Files.readAllBytes(extra.toPath()), java.nio.charset.StandardCharsets.UTF_8).split("\n"))
+                    if (l.contains(":")) y.append("  ").append(l.trim()).append('\n');
+                Log.i(TAG, "réglages d'essai : " + extra.length());
+            } catch (Exception ignored) {
+            }
+        }
         java.io.File f = new java.io.File(context.getFilesDir(), "air-gecko.yaml");
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
             out.write(y.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
