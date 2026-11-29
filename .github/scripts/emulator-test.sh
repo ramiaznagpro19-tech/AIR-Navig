@@ -106,6 +106,29 @@ if ! tap_text "photo-test.png"; then
 fi
 sleep 12
 shot 00i-import-resultat
+# Vidéo importée : lecture, image sur canvas 2D et WebGL (éditeurs vidéo)
+ffmpeg -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart www/test.mp4 || echo "pas de ffmpeg"
+ls -l www/test.mp4
+cat > www/video.html <<'HTML'
+<!doctype html><meta name=viewport content="width=device-width"><body style="margin:0;font:14px sans-serif">
+<video id=v muted playsinline loop width=300 style="background:#333"></video><canvas id=c width=160 height=90 style="border:1px solid red"></canvas><canvas id=g width=160 height=90 style="border:1px solid blue"></canvas><pre id=o></pre>
+<script>
+const o=document.getElementById('o'),v=document.getElementById('v');
+function L(t){o.textContent+=t+'\n';console.log('AIRTEST VIDEO '+t)}
+fetch('test.mp4').then(r=>r.blob()).then(b=>{v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e))});
+v.onloadedmetadata=()=>L('meta '+v.videoWidth+'x'+v.videoHeight+' durée='+v.duration.toFixed(2));
+v.onerror=()=>L('erreur vidéo '+(v.error&&v.error.code+' '+v.error.message));
+setTimeout(()=>{
+ L('temps='+v.currentTime.toFixed(2)+' prêt='+v.readyState);
+ try{const x=document.getElementById('c').getContext('2d');x.drawImage(v,0,0,160,90);const d=x.getImageData(0,0,160,90).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];L('canvas2D somme='+s)}catch(e){L('canvas2D err '+e)}
+ try{const gl=document.getElementById('g').getContext('webgl',{preserveDrawingBuffer:true});const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);const p=new Uint8Array(640*360*4);gl.readPixels(0,0,640,360,gl.RGBA,gl.UNSIGNED_BYTE,p);let s=0;for(let i=0;i<p.length;i+=4)s+=p[i]+p[i+1]+p[i+2];L('webgl somme='+s+' err='+gl.getError())}catch(e){L('webgl err '+e)}
+ try{const vf=new VideoFrame(v);L('VideoFrame '+vf.codedWidth+' '+vf.format);vf.close()}catch(e){L('VideoFrame err '+e)}
+},5000);
+</script>
+HTML
+V "http://localhost:8080/video.html"; sleep 4
+tap_text "Autoriser cette fois" || true; sleep 9
+shot 00j-video
 T "sandbox:https://fr.wikipedia.org/wiki/Marseille"; sleep 20
 shot 01b-bac-a-sable
 A shell input keyevent KEYCODE_BACK; sleep 3
