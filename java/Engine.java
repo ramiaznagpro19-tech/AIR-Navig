@@ -171,6 +171,9 @@ final class Engine {
         {"extensions.webcompat.perform_ua_overrides", "true"},
         //  - lecteur PDF intégré
         {"pdfjs.disabled", "false"},
+        // VP8/VP9/AV1 décodés par le moteur (et non le décodeur du téléphone) : leurs images
+        // peuvent alors être dessinées sur un canvas (éditeurs vidéo, captures…).
+        {"media.android-media-codec.preferred", "false"},
         // Mots de passe : formulaires reconnus et remplis
         {"signon.rememberSignons", "true"},
         {"signon.autofillForms", "true"},

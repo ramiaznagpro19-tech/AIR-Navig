@@ -336,10 +336,11 @@ final class Prompts implements PromptDelegate {
         // Le moteur lit mal les liens content:// : on copie chaque fichier choisi dans un dossier lisible.
         new Thread(() -> {
             List<Uri> files = new ArrayList<>();
+            boolean local = Perms.isLocal(Perms.origin(act.currentUrl()));
             String acc = p.mimeTypes == null ? "" : String.join(",", p.mimeTypes).toLowerCase(Locale.ROOT);
             for (Uri u : uris) {
                 try {
-                    files.add(copyForUpload(u, acc));
+                    files.add(copyForUpload(u, acc, local));
                 } catch (Throwable e) {
                     files.add(u);
                 }
@@ -356,9 +357,11 @@ final class Prompts implements PromptDelegate {
         }).start();
     }
 
-    private Uri copyForUpload(Uri u, String accept) {
+    private Uri copyForUpload(Uri u, String accept, boolean local) {
         if (!"content".equals(u.getScheme()) && !"file".equals(u.getScheme())) return u;
         String type = act.getContentResolver().getType(u);
+        if (type == null) type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                android.webkit.MimeTypeMap.getFileExtensionFromUrl(u.toString()).toLowerCase(Locale.ROOT));
         String name = null;
         try (android.database.Cursor c = act.getContentResolver().query(u,
                 new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -381,6 +384,21 @@ final class Prompts implements PromptDelegate {
             android.util.Log.w("AIRNavig", "import : copie impossible " + e);
             act.notice("Import : impossible de lire « " + name + " »");
             return u;
+        }
+        // Vidéo MP4 importée dans une page locale (éditeur vidéo…) : le moteur ne sait pas dessiner
+        // ses images sur un canvas (image noire). On la convertit en WebM, que le moteur dessine.
+        if (local && type != null && type.startsWith("video/") && !type.contains("webm")
+                && (accept.isEmpty() || accept.contains("video/*") || accept.contains("webm") || accept.contains("*/*"))
+                && Transcoder.needed(out)) {
+            java.io.File webm = new java.io.File(dir, name.replaceAll("\\.[^.]*$", "") + ".webm");
+            act.notice("Préparation de la vidéo « " + name + " »…");
+            if (Transcoder.run(out, webm, pct -> act.notice("Préparation de la vidéo : " + pct + " %"))) {
+                act.notice("Vidéo prête");
+                out.delete();
+                return Uri.fromFile(webm);
+            }
+            webm.delete();
+            act.notice("Vidéo envoyée telle quelle (conversion impossible)");
         }
         // Photos HEIC/HEIF (appareils Samsung, iPhone…) : le moteur ne sait pas les afficher et les sites
         // non plus, d'où une image noire. Comme Chrome, on envoie une copie JPEG, sauf si le site accepte le HEIC.
