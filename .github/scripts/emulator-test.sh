@@ -130,19 +130,15 @@ HTML
 V "http://localhost:8080/video.html"; sleep 4
 tap_text "Autoriser cette fois" || true; sleep 9
 shot 00j-video
-# Image vidéo sur canvas noire : on essaie plusieurs réglages du moteur (fichier de config GeckoView, appli debug)
-for variante in "gfx.canvas.accelerated: true" "media.hardware-video-decoding.enabled: false" "gfx.webrender.software: true" "media.android-media-codec.preferred: false"; do
-  T "pref:$variante"; sleep 2
-  A shell am force-stop app.airnavig; sleep 2
-  A shell am start -n app.airnavig/.MainActivity; sleep 25
-  A logcat -d | grep -c "AIRTEST VIDEO" > /dev/null
-  echo "=== VARIANTE $variante" >> out/variantes.txt
-  A shell log -t AIRTEST "VARIANTE $variante"
-  V "http://localhost:8080/video.html"; sleep 14
-  shot "00v-$(echo $variante | cut -d: -f1 | tr . -)"
+# Même test avec d'autres formats (VP8, VP9, AV1 décodés par le moteur lui-même)
+for c in "vp8:libvpx:webm" "vp9:libvpx-vp9:webm" "av1:libaom-av1:webm"; do
+  n=${c%%:*}; enc=$(echo $c | cut -d: -f2)
+  $FF -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 6 -c:v $enc -b:v 1M -deadline realtime -cpu-used 8 www/test-$n.webm || echo "encodage $n raté"
+  sed "s#fetch('test.mp4')#fetch('test-$n.webm')#" www/video.html > www/video-$n.html
+  A shell log -t AIRTEST "VARIANTE $n"
+  V "http://localhost:8080/video-$n.html"; sleep 14
+  shot "00v-$n"
 done
-T "pref:"; sleep 2
-A shell am force-stop app.airnavig; sleep 2; A shell am start -n app.airnavig/.MainActivity; sleep 20
 # Même chose sur une page locale file:// avec import du fichier (comme un éditeur vidéo local)
 sed -e 's#<video id=v#<input type=file id=f accept="video/*" style="font-size:20px"><br><video id=v#' \
     -e "s#fetch('test.mp4').then(r=>r.blob()).then(b=>{v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e))});#document.getElementById('f').onchange=e=>{const b=e.target.files[0];L('fichier '+b.name+' '+b.size+' '+b.type);v.src=URL.createObjectURL(b);v.play().catch(e=>L('play err '+e));setTimeout(T,5000)};#" \
