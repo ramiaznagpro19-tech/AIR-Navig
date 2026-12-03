@@ -222,4 +222,15 @@ T "show:set_tr"; sleep 3
 shot 18-reglages-traduction
 timeout 60 adb logcat -d > out/logcat-complet.txt
 grep -E "GeckoConsole|AIRNavig|AndroidRuntime|FATAL|Translations|GeckoView|WebExtension|addon" out/logcat-complet.txt | grep -v "MozAfterPaint\|No impl for message" | tail -3000 > out/logcat-gecko.txt
+# ===== Verdict : la mise à jour automatique n'est publiée que si tout ceci passe =====
+L=out/logcat-complet.txt; ok=1; : > out/verdict.txt
+check() { if grep -qE "$2" "$L"; then echo "OK   $1" >> out/verdict.txt; else echo "ÉCHEC $1" >> out/verdict.txt; ok=0; fi; }
+if grep -A3 "FATAL EXCEPTION" "$L" | grep -q "app.airnavig"; then echo "ÉCHEC plantage de l'appli" >> out/verdict.txt; ok=0; else echo "OK   aucun plantage" >> out/verdict.txt; fi
+check "import de fichier lu en entier" "AIRTEST IMPORT .*LU=5883253"
+check "fichier reçu par le serveur" "SERVEUR RECU 58834"
+check "vidéo convertie" "conversion : portrait.webm"
+check "image vidéo sur canvas" "canvas2D somme=[1-9]"
+check "bac à sable" "bac à sable : fin, réussi=true"
+cat out/verdict.txt
+[ $ok = 1 ] || { echo "Essai raté"; exit 1; }
 exit 0

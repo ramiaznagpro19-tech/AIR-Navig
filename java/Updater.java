@@ -42,7 +42,8 @@ import org.json.JSONObject;
  * à jour toute seule).
  */
 final class Updater {
-    static final String UPDATE_URL = "";
+    // Annonce publiée par GitHub (branche « maj ») seulement après les essais automatiques réussis.
+    static final String UPDATE_URL = "https://raw.githubusercontent.com/ramiaznagpro19-tech/AIR-Navig/maj/update.json";
     private static final long DAY = 24L * 3600 * 1000;
 
     private Updater() {

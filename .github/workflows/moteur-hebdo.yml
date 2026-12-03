@@ -1,0 +1,36 @@
+# Chaque semaine : si Mozilla a publié un nouveau moteur GeckoView, AIR Navig est recompilé avec
+# (à partir de la dernière version que Rami a confirmée, étiquette « stable ») puis testé sur émulateur.
+# Si les essais passent, « Publier la mise à jour » annonce la nouvelle version aux applis installées.
+name: Moteur à jour (chaque semaine)
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'   # lundi 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Nouveau moteur ?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          REPO=${{ github.repository }}
+          if ! git ls-remote --exit-code "https://github.com/$REPO.git" refs/tags/stable >/dev/null; then
+            echo "Pas encore de version confirmée (étiquette stable) : rien à faire."; exit 0
+          fi
+          META=https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/maven-metadata.xml
+          NEW=$(curl -fsSL "$META" | sed -n 's:.*<release>\(.*\)</release>.*:\1:p' | head -1)
+          test -n "$NEW"
+          CUR=$(curl -fsSL "https://raw.githubusercontent.com/$REPO/maj/update.json" 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('gecko',''))" 2>/dev/null || true)
+          echo "Moteur publié : ${CUR:-aucun} — dernier moteur Mozilla : $NEW"
+          if [ "$CUR" = "$NEW" ]; then echo "Déjà à jour."; exit 0; fi
+          gh workflow run build.yml --repo "$REPO" --ref stable
+          gh workflow run test-gecko.yml --repo "$REPO" --ref stable
+          echo "Compilation et essais lancés sur la version stable avec GeckoView $NEW."

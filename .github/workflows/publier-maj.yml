@@ -1,0 +1,88 @@
+# Publie l'annonce de mise à jour lue par les applis (branche « maj », fichier update.json).
+#  - automatiquement : après des essais émulateur RÉUSSIS lancés par « Moteur à jour » sur la version stable ;
+#  - à la main (workflow_dispatch) : quand Rami confirme une version (commit donné).
+# L'appli vérifie elle-même l'empreinte SHA-256 et la signature AIR avant d'installer.
+name: Publier la mise à jour
+
+on:
+  workflow_run:
+    workflows: ["Tester sur émulateur"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit confirmé à publier"
+        required: true
+      notes:
+        description: "Texte affiché dans l'appli"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publier-maj
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch')
+    steps:
+      - name: Version à publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_SHA: ${{ github.event.inputs.sha }}
+          IN_NOTES: ${{ github.event.inputs.notes }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_START: ${{ github.event.workflow_run.run_started_at }}
+        run: |
+          set -e
+          REPO=${{ github.repository }}
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            STABLE=$(git ls-remote "https://github.com/$REPO.git" refs/tags/stable | cut -f1)
+            if [ "$RUN_SHA" != "$STABLE" ]; then echo "Essai d'une version non confirmée : pas de publication."; exit 0; fi
+            SHA=$RUN_SHA; NOTES=""; SINCE=$RUN_START
+          else
+            SHA=$(gh api "repos/$REPO/commits/$IN_SHA" --jq .sha); NOTES=$IN_NOTES; SINCE=""
+          fi
+          # APK signé correspondant (compilé par « Compiler l'APK ») : on l'attend jusqu'à 40 min.
+          for i in $(seq 1 80); do
+            REL=$(gh api "repos/$REPO/releases?per_page=40" | SHA="$SHA" SINCE="$SINCE" python3 -c "
+          import sys,json,os
+          rs=[r for r in json.load(sys.stdin) if r['target_commitish']==os.environ['SHA'] and r['assets'] and (not os.environ['SINCE'] or r['created_at']>=os.environ['SINCE'][:19])]
+          rs.sort(key=lambda r:r['created_at'],reverse=True)
+          print(rs[0]['tag_name'] if rs else '')")
+            [ -n "$REL" ] && break
+            sleep 30
+          done
+          test -n "$REL" || { echo "::error::APK introuvable pour $SHA"; exit 1; }
+          echo "REL=$REL" >> "$GITHUB_ENV"; echo "SHA=$SHA" >> "$GITHUB_ENV"
+          printf '%s' "$NOTES" > notes.txt
+      - name: Annonce update.json
+        if: env.REL != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          REPO=${{ github.repository }}
+          mkdir dl && gh release download "$REL" --repo "$REPO" --dir dl --pattern '*.apk'
+          APK=$(ls dl/*.apk | head -1)
+          SUM=$(sha256sum "$APK" | cut -d' ' -f1)
+          N=$(echo "$REL" | sed -E 's/^v1\.0\.([0-9]+).*/\1/')
+          URL="https://github.com/$REPO/releases/download/$REL/$(basename "$APK")"
+          BODY=$(gh release view "$REL" --repo "$REPO" --json body --jq .body)
+          GECKO=$(echo "$BODY" | sed -nE 's/.*GeckoView ([0-9][0-9.]*[0-9]).*/\1/p' | head -1)
+          NOTES=$(cat notes.txt)
+          [ -n "$NOTES" ] || NOTES="Moteur Firefox (GeckoView $GECKO) mis à jour : dernières corrections de sécurité de Mozilla. Version testée automatiquement."
+          VC=$((100 + N)) VN="1.0.$N" U="$URL" S="$SUM" G="$GECKO" T="$NOTES" python3 -c "
+          import json,os
+          print(json.dumps({'versionCode':int(os.environ['VC']),'versionName':os.environ['VN'],'url':os.environ['U'],'sha256':os.environ['S'],'gecko':os.environ['G'],'notes':os.environ['T']},ensure_ascii=False,indent=1))" > update.json
+          cat update.json
+          mkdir pub && cp update.json pub/ && cd pub
+          git init -q -b maj && git config user.name "AIR Navig CI" && git config user.email ci@airnavig.invalid
+          git add update.json && git commit -qm "Mise à jour annoncée : $REL"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$REPO" maj
