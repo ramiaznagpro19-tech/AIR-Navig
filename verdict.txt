@@ -1,0 +1,6 @@
+OK   aucun plantage
+OK   import de fichier lu en entier
+OK   fichier reçu par le serveur
+OK   vidéo convertie
+OK   image vidéo sur canvas
+OK   bac à sable

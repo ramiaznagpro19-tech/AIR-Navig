@@ -1,0 +1,11 @@
+127.0.0.1 - - [03/Dec/2026 20:39:20] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:39:20] "GET /logo.svg HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:40:06] "GET /io.html HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:40:15] "GET /data.txt HTTP/1.1" 200 -
+UPLOAD RECU 5883467 octets (multipart/form-data; boundary=----geckof)
+127.0.0.1 - - [03/Dec/2026 20:40:48] "POST /up HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:41:04] "GET /video.html HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:41:04] "GET /test.mp4 HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:41:21] "GET /video-import.html HTTP/1.1" 200 -
+127.0.0.1 - - [03/Dec/2026 20:51:50] "GET / HTTP/1.1" 304 -
+127.0.0.1 - - [03/Dec/2026 20:51:50] "GET /logo.svg HTTP/1.1" 304 -

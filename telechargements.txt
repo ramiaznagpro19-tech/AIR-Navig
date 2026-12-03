@@ -1,0 +1,5 @@
++ timeout 60 adb shell ls -l /sdcard/Download/
+total 24
+-rw-rw---- 1 u0_a188 media_rw 836 2026-12-03 20:39 air-test.html
+-rwxrwx--- 1 u0_a188 media_rw  14 2026-12-03 20:40 data.txt
+-rw-rw---- 1 u0_a188 media_rw 111 2026-12-03 20:39 logo.svg
