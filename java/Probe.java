@@ -115,6 +115,12 @@ final class Probe {
                 String sc = Uri.parse(r.uri).getScheme();
                 sc = sc == null ? "" : sc.toLowerCase(Locale.ROOT);
                 if ("http".equals(sc) || "https".equals(sc)) {
+                    // Un site testé ne doit pas pouvoir rebondir vers ta box ou tes appareils (attaque du réseau local).
+                    String th = Uri.parse(r.uri).getHost();
+                    if (MainActivity.isPrivateHost(th) && !MainActivity.isPrivateHost(Uri.parse(url).getHost())) {
+                        if (!apps.contains("réseau local") && apps.size() < 6) apps.add("réseau local");
+                        return GeckoResult.deny();
+                    }
                     if (r.isRedirect) redirects++;
                     return GeckoResult.allow();
                 }

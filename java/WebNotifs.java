@@ -22,6 +22,8 @@ final class WebNotifs implements WebNotificationDelegate {
     static final String EXTRA = "air_notif";
     private static final Map<String, WebNotification> live = new HashMap<>();
     private static final Map<String, Integer> ids = new HashMap<>();
+    // Jeton secret par notification : une autre appli ne peut pas simuler un appui (et offrir au site un « clic »).
+    private static final Map<String, String> tokens = new HashMap<>();
     private static int seq = 1000;
     private final Context app;
 
@@ -50,7 +52,10 @@ final class WebNotifs implements WebNotificationDelegate {
             ids.put(k, id);
         }
         live.put(k, n);
-        Intent open = new Intent(app, MainActivity.class).putExtra(EXTRA, k).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        String tok = java.util.UUID.randomUUID().toString();
+        tokens.values().remove(k);
+        tokens.put(tok, k);
+        Intent open = new Intent(app, MainActivity.class).putExtra(EXTRA, tok).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(app, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         String host = n.origin == null ? null : Uri.parse(n.origin).getHost();
         Notification.Builder b = new Notification.Builder(app, CHANNEL)
@@ -79,7 +84,9 @@ final class WebNotifs implements WebNotificationDelegate {
     }
 
     /** Appui sur une notification : le site est prévenu. */
-    static void clicked(String k) {
+    static void clicked(String tok) {
+        String k = tokens.remove(tok);
+        if (k == null) return;
         WebNotification n = live.remove(k);
         ids.remove(k);
         if (n != null) {

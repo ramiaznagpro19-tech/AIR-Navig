@@ -181,6 +181,8 @@ public class MainActivity extends Activity {
         String pageLang;
         /** Adresse qui a échoué (la page d'erreur s'affiche sans adresse). */
         String errUrl;
+        boolean onErrPage;  // la page d'erreur d'AIR Navig est réellement affichée
+        String errPage;  // adresse data: exacte de la page d'erreur d'AIR Navig affichée (ou en cours)
         WebExtension.Port port;
 
         Tab(String id) {
@@ -390,6 +392,12 @@ public class MainActivity extends Activity {
         }
         uiSession.loadUri(Engine.base + "chrome.html?i=" + Uri.encode(init.toString())
                 + "#" + Uri.encode(initial == null ? "" : initial));
+    }
+
+    /** Adresse de l'onglet qui porte cette session (pour dire qui affiche une fenêtre). */
+    String urlOf(@Nullable GeckoSession s) {
+        for (Tab t : tabs.values()) if (t.s == s) return t.url == null ? "" : t.url;
+        return "";
     }
 
     /** L'interface et elle seule peut piloter l'appli. */
@@ -753,11 +761,31 @@ public class MainActivity extends Activity {
             return local;
         }
         if ("file".equals(s)) {
+            if (privateFile(d.getPath())) {
+                notice("Fichier interne d'AIR Navig : ouverture refusée");
+                return null;
+            }
             allowLocal = true;
             if (needsFileAccess(d.getPath())) ui.postDelayed(this::requestFileAccess, 800);
             return d.toString();
         }
         return null;
+    }
+
+    /** Fichier rangé dans les données privées d'AIR Navig (profil, mots de passe, réglages…), hors pages
+     *  locales que l'appli y a elle-même copiées : aucune autre appli ni aucune page ne doit pouvoir l'ouvrir. */
+    boolean privateFile(@Nullable String path) {
+        if (path == null) return false;
+        try {
+            String p = new File(path).getCanonicalPath();
+            String data = new File(getApplicationInfo().dataDir).getCanonicalPath();
+            String alt = "/data/data/" + getPackageName();
+            if (!p.startsWith(data + "/") && !p.startsWith(alt + "/")) return false;
+            String cache = getCacheDir().getCanonicalPath();
+            return !(p.startsWith(cache + "/locaux/") || p.startsWith(cache + "/import/") || p.startsWith(cache + "/uploads/"));
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** Le moteur ne lit pas les liens content:// des autres applis : on copie le fichier
@@ -771,7 +799,7 @@ public class MainActivity extends Activity {
         }
         if (name == null || name.isEmpty()) name = d.getLastPathSegment();
         if (name == null || name.isEmpty()) name = "page.html";
-        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}\\p{Cf}]", "_").replaceAll("^[.\\s]+", "_");
         String type = getContentResolver().getType(d);
         if (!name.contains(".")) name += (type != null && type.contains("svg")) ? ".svg"
                 : (type != null && type.contains("xhtml")) ? ".xhtml" : ".html";
@@ -783,8 +811,14 @@ public class MainActivity extends Activity {
             if (in == null) return null;
             byte[] b = new byte[65536];
             int n;
-            while ((n = in.read(b)) > 0) os.write(b, 0, n);
+            long total = 0;
+            while ((n = in.read(b)) > 0) {
+                total += n;
+                if (total > 200L * 1024 * 1024) throw new java.io.IOException("trop gros");  // une autre appli ne peut pas remplir le téléphone
+                os.write(b, 0, n);
+            }
         } catch (Exception e) {
+            out.delete();
             return null;
         }
         allowLocal = true;
@@ -1489,7 +1523,8 @@ public class MainActivity extends Activity {
                                      @NonNull List<GeckoSession.PermissionDelegate.ContentPermission> perms,
                                      @NonNull Boolean hasUserGesture) {
             String prev = t.url == null ? "" : t.url;
-            if (t.errUrl != null && ("about:blank".equals(url) || (url != null && url.startsWith("data:")))) url = t.errUrl;
+            t.onErrPage = t.errPage != null && t.errPage.equals(url);
+            if (t.errUrl != null && ("about:blank".equals(url) || t.onErrPage)) url = t.errUrl;
             t.url = url == null ? "" : url;
             if (!stripHash(prev).equals(stripHash(t.url))) {
                 t.translated = false;
@@ -1538,7 +1573,8 @@ public class MainActivity extends Activity {
                     return isInternal(url) && (r.isDirectNavigation || fromInternal) ? GeckoResult.allow() : GeckoResult.deny();
                 case "air":
                     // Liens internes : uniquement depuis les pages d'AIR Navig (ou sa page d'erreur), jamais depuis un site.
-                    if (!fromInternal && t.errUrl == null) return GeckoResult.deny();
+                    // Page d'erreur : seulement quand c'est vraiment elle qui est affichée (pas le site qui l'a précédée).
+                    if (!fromInternal && !t.onErrPage) return GeckoResult.deny();
                     if ("insecure".equals(u.getHost())) {
                         String target = u.getQueryParameter("u");
                         if (target != null && target.startsWith("http://")) {
@@ -1553,7 +1589,9 @@ public class MainActivity extends Activity {
                     if (t == cur) call("onAir", url);
                     return GeckoResult.deny();
                 case "file":
-                    // Un fichier local ne s'ouvre que si l'utilisateur l'a autorisé, et jamais depuis un site web.
+                    // Un fichier local ne s'ouvre que si l'utilisateur l'a autorisé, et jamais depuis un site web,
+                    // ni vers les données privées d'AIR Navig.
+                    if (privateFile(u.getPath())) return GeckoResult.deny();
                     return allowLocal && (r.isDirectNavigation || (from != null && from.startsWith("file:")))
                             ? GeckoResult.allow() : GeckoResult.deny();
                 case "content":
@@ -1565,7 +1603,7 @@ public class MainActivity extends Activity {
                     return GeckoResult.allow();
                 case "data":
                     // Seulement la page d'erreur d'AIR Navig (jamais une page data: ouverte par un site).
-                    if (t.errUrl != null && url.startsWith("data:text/html;charset=utf-8;base64,")) return GeckoResult.allow();
+                    if (t.errPage != null && t.errPage.equals(url)) return GeckoResult.allow();
                     // Fichier exporté par la page (data:…) : on propose de l'enregistrer (sauf une page HTML, jamais affichée).
                     if (!url.regionMatches(true, 5, "text/html", 0, 9)) {
                         final String du = url;
@@ -1614,7 +1652,8 @@ public class MainActivity extends Activity {
             // Un serveur local en http:// essayé d'abord en https:// : on affiche l'adresse http.
             if ("local".equals(kind) && url.startsWith("https://")) url = "http://" + url.substring(8);
             t.errUrl = uri == null ? "" : uri;
-            return GeckoResult.fromValue(errorPage(kind, url));
+            t.errPage = errorPage(kind, url);
+            return GeckoResult.fromValue(t.errPage);
         }
     }
 
@@ -1727,7 +1766,7 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStart(@NonNull GeckoSession s, @NonNull String url) {
             t.loading = true;
-            if (!url.startsWith("data:") && !"about:blank".equals(url)) t.errUrl = null;
+            if (!url.startsWith("data:") && !"about:blank".equals(url)) t.errUrl = t.errPage = null;
             t.url = url;
             if (t != cur) return;
             loading = true;
@@ -1789,6 +1828,10 @@ public class MainActivity extends Activity {
             if (full) {
                 decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                // La barre d'adresse disparaît : on dit toujours quel site a pris tout l'écran (anti fausse page).
+                String h = Uri.parse(t.url == null ? "" : t.url).getHost();
+                android.widget.Toast.makeText(MainActivity.this, (h == null || h.isEmpty() ? "Cette page" : h)
+                        + " est en plein écran\nRetour pour quitter", android.widget.Toast.LENGTH_LONG).show();
             } else {
                 decor.setSystemUiVisibility(0);
                 applySavedTheme();
@@ -1920,6 +1963,12 @@ public class MainActivity extends Activity {
                 speechEv(t, id, "error", "service-not-allowed");
                 speechEv(t, id, "end", null);
                 notice("Aucun service de reconnaissance vocale sur ce téléphone (installe ou active la saisie vocale Google)");
+                return;
+            }
+            // Dictée : seulement l'onglet affiché, appli au premier plan, et jamais pour un site http:// distant.
+            if (t != cur || backgrounded || Perms.insecureRemote(Perms.origin(t.url))) {
+                speechEv(t, id, "error", "not-allowed");
+                speechEv(t, id, "end", null);
                 return;
             }
             new Perms(this).askMic(Perms.origin(t.url), () -> startSpeech(t, id, m), () -> {
@@ -2484,6 +2533,13 @@ public class MainActivity extends Activity {
                 notice("Installe les extensions depuis la navigation normale");
                 return;
             }
+            // Seulement depuis le site officiel des extensions Firefox : un autre site ne peut pas te pousser
+            // une extension (« installe ceci pour continuer »).
+            String xh = Uri.parse(r.uri).getHost();
+            if (xh == null || !(xh.equals("addons.mozilla.org") || xh.endsWith(".addons.mozilla.org") || xh.equals("addons.cdn.mozilla.net"))) {
+                notice("Extensions : uniquement depuis addons.mozilla.org");
+                return;
+            }
             Addons.install(r.uri);
             return;
         }
@@ -2606,6 +2662,9 @@ public class MainActivity extends Activity {
             name = seg == null || seg.isEmpty() ? "telechargement" : seg;
         }
         name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
+        // Caractères invisibles d'inversion de texte (ex. « facture‮fdp.apk » affiché « facture kpa.pdf ») : retirés.
+        name = name.replaceAll("[\\p{Cf}\\u2028\\u2029]", "").replaceAll("^[.\\s]+", "");
+        if (name.isEmpty()) name = "telechargement";
         if (name.length() > 120) name = name.substring(name.length() - 120);
         if (!name.contains(".") && mime != null) {
             String ext = mime.equals("application/pdf") ? "pdf" : mime.equals("application/zip") ? "zip"
@@ -2644,8 +2703,10 @@ public class MainActivity extends Activity {
             return;
         }
         if (permDialog != null && permDialog.isShowing()) permDialog.dismiss();
-        String host = "file://".equals(origin) ? null : Uri.parse(origin).getHost();
-        String who = "file://".equals(origin) ? "Ce fichier local" : (host == null || host.isEmpty() ? origin : host);
+        boolean isFile = origin.startsWith("file:") || origin.startsWith("content:");
+        String host = isFile ? null : Uri.parse(origin).getHost();
+        String fname = isFile ? Uri.parse(origin).getLastPathSegment() : null;
+        String who = isFile ? "Ce fichier local" + (fname == null ? "" : " (" + fname + ")") : (host == null || host.isEmpty() ? origin : host);
         final boolean[] done = {false};
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(who + " demande l'accès")

@@ -31,14 +31,29 @@ final class Perms implements PermissionDelegate {
 
     /** Origine affichée et mémorisée : « https://site:port », ou « fichiers du téléphone » pour file://. */
     static String origin(String uri) {
-        if (uri != null && (uri.startsWith("file:") || uri.startsWith("content:"))) return "file://";
+        // Fichiers locaux : une autorisation vaut pour CE fichier seulement (avant, « toujours » pour un fichier
+        // valait pour tous les fichiers HTML du téléphone, y compris un fichier piégé téléchargé).
+        if (uri != null && (uri.startsWith("file:") || uri.startsWith("content:"))) {
+            String p = uri;
+            int cut = p.indexOf('#');
+            if (cut >= 0) p = p.substring(0, cut);
+            cut = p.indexOf('?');
+            if (cut >= 0) p = p.substring(0, cut);
+            return p.startsWith("content:") ? p : "file://" + Uri.parse(p).getPath();
+        }
         Uri u = Uri.parse(uri == null ? "" : uri);
         if (u.getScheme() == null || u.getHost() == null) return uri == null ? "" : uri;
         return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
     }
 
+    /** Site distant non chiffré (http:// hors réseau local). */
+    static boolean insecureRemote(String origin) {
+        return origin != null && origin.startsWith("http://") && !isLocal(origin);
+    }
+
     static boolean isLocal(String origin) {
-        return "file://".equals(origin) || MainActivity.isPrivateHost(Uri.parse(origin).getHost());
+        return origin != null && (origin.startsWith("file:") || origin.startsWith("content:")
+                || MainActivity.isPrivateHost(Uri.parse(origin).getHost()));
     }
 
     /** Texte « dans un cadre intégré de X » quand la demande vient d'une iframe d'un autre site. */
@@ -69,7 +84,7 @@ final class Perms implements PermissionDelegate {
         final String fr = frame(perm, origin);
         switch (perm.permission) {
             case PERMISSION_GEOLOCATION:
-                if (!act.allowGeo) return deny(origin);
+                if (!act.allowGeo || insecureRemote(origin)) return deny(origin);
                 return ask(origin, "geo", "ta position" + fr, null);
             case PERMISSION_DESKTOP_NOTIFICATION:
                 return ask(origin, "notif", "t’envoyer des notifications" + fr, () -> act.requestNotifications());
@@ -138,6 +153,13 @@ final class Perms implements PermissionDelegate {
                                          @Nullable MediaSource[] video, @Nullable MediaSource[] audio,
                                          @NonNull MediaCallback callback) {
         final String origin = origin(uri);
+        // Site distant en http:// (non chiffré) : n'importe qui sur le même Wi-Fi peut modifier la page,
+        // donc jamais de caméra ni de micro. Les sites locaux (localhost, 192.168…, fichiers) restent possibles.
+        if (insecureRemote(origin)) {
+            act.call("onPerm", origin + "|refusé");
+            callback.reject();
+            return;
+        }
         MediaSource cam = null;
         MediaSource mic = null;
         if (video != null && act.allowCam) {

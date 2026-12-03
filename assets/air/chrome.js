@@ -48,7 +48,7 @@ const ENGINES={
   duckduckgo:{name:'DuckDuckGo',desc:'Aucun pistage',bang:'d',home:'https://duckduckgo.com/',search:q=>'https://duckduckgo.com/?q='+encodeURIComponent(q),match:u=>u.hostname.endsWith('duckduckgo.com')&&u.searchParams.get('q')},
   brave:{name:'Brave Search',desc:'Index indépendant',bang:'b',home:'https://search.brave.com/',search:q=>'https://search.brave.com/search?q='+encodeURIComponent(q),match:u=>u.hostname==='search.brave.com'&&u.searchParams.get('q')}
 };
-const logoImg=(k,cls='logo')=>`<img class="${cls}" src="${LOGOS[k]}" alt="${ENGINES[k].name}">`;
+const logoImg=(k,cls='logo')=>`<img class="${cls}" src="${esc(LOGOS[k])}" alt="${esc(ENGINES[k].name)}">`;
 function queryOf(url){try{const u=new URL(url);for(const k in ENGINES){const q=ENGINES[k].match(u);if(q)return{k,q}}}catch{}return null}
 
 /* ===== Traqueurs : qui veut faire quoi ===== */
@@ -386,7 +386,7 @@ function openSearch(v){show('search');const i=$('#sInput');i.value=v;setTimeout(
 function drawSearch(){drawChips()}
 function drawChips(){
   const c=$('#sChips');c.innerHTML='';
-  Object.keys(ENGINES).forEach(k=>{const b=document.createElement('button');b.className='chip'+(k===set.engine?' cur':'');b.innerHTML=logoImg(k)+'<span>'+ENGINES[k].name+'</span>';
+  Object.keys(ENGINES).forEach(k=>{const b=document.createElement('button');b.className='chip'+(k===set.engine?' cur':'');b.innerHTML=logoImg(k)+'<span>'+esc(ENGINES[k].name)+'</span>';
     b.onclick=()=>{const q=$('#sInput').value.trim();if(q&&!/^https?:\/\//.test(q)){collapse();A('go',ENGINES[k].search(q))}else{set.engine=k;saveSet();drawChips();drawBar()}};c.append(b)});
 }
 function drawSugs(){
@@ -416,7 +416,7 @@ $('#sInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault
 function drawEngines(){
   const l=$('#engList');l.innerHTML='';
   Object.keys(ENGINES).forEach(k=>{const b=document.createElement('button');b.className='eng'+(k===set.engine?' cur':'');
-    b.innerHTML=logoImg(k)+'<span><b>'+ENGINES[k].name+'</b><small>'+ENGINES[k].desc+' · !'+ENGINES[k].bang+'</small></span><svg class="ck" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+    b.innerHTML=logoImg(k)+'<span><b>'+esc(ENGINES[k].name)+'</b><small>'+esc(ENGINES[k].desc)+' · !'+esc(ENGINES[k].bang)+'</small></span><svg class="ck" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
     b.onclick=()=>setEngine(k);l.append(b)});
 }
 function setEngine(k){

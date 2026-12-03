@@ -12,6 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.ContentBlocking;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 import org.mozilla.geckoview.WebExtension;
 
@@ -76,6 +77,23 @@ final class Engine {
                 .translationsOfferPopup(true)
                 // Installation des extensions depuis addons.mozilla.org.
                 .extensionsWebAPIEnabled(true)
+                // Protections réellement activées (avant, seules les valeurs par défaut de GeckoView s'appliquaient) :
+                // cookies tiers isolés par site (protection totale des cookies), traqueurs, crypto-mineurs,
+                // pisteurs d'empreinte, réseaux sociaux, liens de rebond, paramètres de pistage dans les liens,
+                // et listes Safe Browsing (hameçonnage, logiciels malveillants).
+                .contentBlocking(new ContentBlocking.Settings.Builder()
+                        .antiTracking(ContentBlocking.AntiTracking.DEFAULT | ContentBlocking.AntiTracking.STP
+                                | ContentBlocking.AntiTracking.CRYPTOMINING | ContentBlocking.AntiTracking.FINGERPRINTING)
+                        .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
+                        .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
+                        .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+                        .cookieBehaviorPrivateMode(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+                        .strictSocialTrackingProtection(true)
+                        .cookiePurging(true)
+                        .queryParameterStrippingEnabled(true)
+                        .queryParameterStrippingPrivateBrowsingEnabled(true)
+                        .bounceTrackingProtectionMode(ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED)
+                        .build())
                 .build();
         runtime = GeckoRuntime.create(context.getApplicationContext(), settings);
         runtime.setAutocompleteStorageDelegate(Passwords.get(context));
@@ -176,7 +194,10 @@ final class Engine {
         {"media.android-media-codec.preferred", "false"},
         // Mots de passe : formulaires reconnus et remplis
         {"signon.rememberSignons", "true"},
-        {"signon.autofillForms", "true"},
+        // Pas de remplissage automatique invisible : l'identifiant n'est proposé que quand tu touches le champ
+        // (un script caché sur la page ne peut pas récupérer ton mot de passe sans action de ta part).
+        {"signon.autofillForms", "false"},
+        {"signon.autofillForms.http", "false"},
         {"signon.generation.enabled", "true"},
         // Traduction : moteur local Firefox Translations
         {"browser.translations.enable", "true"},
@@ -189,6 +210,11 @@ final class Engine {
         {"network.dir.format", "2"},
         // Sites locaux en http (192.168.x.x, monpc.local…) : caméra, micro et position peuvent être DEMANDÉS
         // (sinon Gecko les cache aux pages non chiffrées). Rien n'est accordé sans ton accord.
+        // Un site Internet qui veut joindre ta box ou un appareil du réseau local (192.168…, localhost)
+        // doit te demander la permission (protection contre les attaques du réseau local / DNS rebinding).
+        {"network.lna.enabled", "true"},
+        {"network.lna.blocking", "true"},
+        {"network.lna.block_trackers", "true"},
         {"media.devices.insecure.enabled", "true"},
         {"media.getusermedia.insecure.enabled", "true"},
         {"geo.security.allowinsecure", "true"},

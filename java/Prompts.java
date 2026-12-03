@@ -36,6 +36,31 @@ final class Prompts implements PromptDelegate {
         return act.isFinishing() || act.isDestroyed();
     }
 
+    /** Titre d'une fenêtre ouverte par un site : toujours le vrai site (une page ne peut pas se faire passer pour AIR Navig). */
+    private String who(GeckoSession s) {
+        String u = act.urlOf(s);
+        String h = Uri.parse(u).getHost();
+        if (u.startsWith("file:")) return "Fichier local";
+        return h == null || h.isEmpty() ? "Cette page" : h;
+    }
+
+    /** Fenêtres en boucle (arnaques « votre téléphone est infecté ») : après 3 en 20 s, AIR Navig propose de les bloquer. */
+    private final java.util.WeakHashMap<GeckoSession, long[]> dialogs = new java.util.WeakHashMap<>();
+    private final java.util.WeakHashMap<GeckoSession, Boolean> muted = new java.util.WeakHashMap<>();
+
+    private boolean mutedDialogs(GeckoSession s) {
+        return Boolean.TRUE.equals(muted.get(s));
+    }
+
+    private void loopGuard(AlertDialog.Builder b, GeckoSession s) {
+        long now = System.currentTimeMillis();
+        long[] d = dialogs.get(s);
+        if (d == null || now - d[1] > 20_000) d = new long[]{0, now};
+        d[0]++;
+        dialogs.put(s, d);
+        if (d[0] >= 3) b.setNeutralButton("Bloquer ses fenêtres", (x, w) -> muted.put(s, true));
+    }
+
     private static String clip(@Nullable String s) {
         if (s == null) return "";
         return s.length() > 1000 ? s.substring(0, 1000) + "…" : s;
@@ -44,26 +69,29 @@ final class Prompts implements PromptDelegate {
     @Nullable
     @Override
     public GeckoResult<PromptResponse> onAlertPrompt(@NonNull GeckoSession session, @NonNull AlertPrompt prompt) {
-        if (gone()) return GeckoResult.fromValue(prompt.dismiss());
+        if (gone() || mutedDialogs(session)) return GeckoResult.fromValue(prompt.dismiss());
         final GeckoResult<PromptResponse> res = new GeckoResult<>();
-        new AlertDialog.Builder(act)
-                .setTitle(prompt.title)
+        AlertDialog.Builder b = new AlertDialog.Builder(act)
+                .setTitle(who(session) + " dit :")
                 .setMessage(clip(prompt.message))
                 .setPositiveButton(android.R.string.ok, null)
-                .setOnDismissListener(d -> res.complete(prompt.dismiss()))
-                .show();
+                .setOnDismissListener(d -> res.complete(prompt.dismiss()));
+        loopGuard(b, session);
+        b.show();
         return res;
     }
 
     @Nullable
     @Override
     public GeckoResult<PromptResponse> onButtonPrompt(@NonNull GeckoSession session, @NonNull ButtonPrompt prompt) {
-        if (gone()) return GeckoResult.fromValue(prompt.dismiss());
+        final boolean mine = act.ownsUi(session);
+        if (gone() || (!mine && mutedDialogs(session))) return GeckoResult.fromValue(prompt.dismiss());
         final GeckoResult<PromptResponse> res = new GeckoResult<>();
         final boolean[] done = {false};
-        final boolean mine = act.ownsUi(session);
-        new AlertDialog.Builder(act)
-                .setTitle(mine ? "AIR Navig" : prompt.title)
+        AlertDialog.Builder bp = new AlertDialog.Builder(act);
+        if (!mine) loopGuard(bp, session);
+        bp
+                .setTitle(mine ? "AIR Navig" : who(session) + " demande :")
                 .setMessage(clip(prompt.message))
                 .setPositiveButton(mine ? "Oui" : act.getString(android.R.string.ok), (d, w) -> {
                     done[0] = true;
@@ -83,13 +111,15 @@ final class Prompts implements PromptDelegate {
     @Nullable
     @Override
     public GeckoResult<PromptResponse> onTextPrompt(@NonNull GeckoSession session, @NonNull TextPrompt prompt) {
-        if (gone()) return GeckoResult.fromValue(prompt.dismiss());
+        if (gone() || mutedDialogs(session)) return GeckoResult.fromValue(prompt.dismiss());
         final GeckoResult<PromptResponse> res = new GeckoResult<>();
         final EditText input = new EditText(act);
         input.setText(prompt.defaultValue == null ? "" : prompt.defaultValue);
         final boolean[] done = {false};
-        new AlertDialog.Builder(act)
-                .setTitle(prompt.title)
+        AlertDialog.Builder bt = new AlertDialog.Builder(act);
+        loopGuard(bt, session);
+        bt
+                .setTitle(who(session) + " demande :")
                 .setMessage(clip(prompt.message))
                 .setView(input)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -370,7 +400,7 @@ final class Prompts implements PromptDelegate {
         }
         if (name == null || name.isEmpty()) name = u.getLastPathSegment();
         if (name == null || name.isEmpty()) name = "fichier";
-        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}\\p{Cf}]", "_").replaceAll("^[.\\s]+", "_");
         java.io.File dir = new java.io.File(act.getCacheDir(), "import/" + System.nanoTime());
         dir.mkdirs();
         java.io.File out = new java.io.File(dir, name);
@@ -516,6 +546,8 @@ final class Prompts implements PromptDelegate {
         String host = prompt.authOptions.uri == null ? null : Uri.parse(prompt.authOptions.uri).getHost();
         String msg = clip(prompt.message);
         if ((prompt.authOptions.flags & AuthPrompt.AuthOptions.Flags.PREVIOUS_FAILED) != 0) msg = "Identifiant ou mot de passe refusé.\n\n" + msg;
+        if (prompt.authOptions.uri != null && prompt.authOptions.uri.startsWith("http://") && !Perms.isLocal(Perms.origin(prompt.authOptions.uri)))
+            msg = "⚠ Connexion non chiffrée : ton mot de passe peut être lu par d'autres sur le réseau.\n\n" + msg;
         new AlertDialog.Builder(act)
                 .setTitle(host == null ? "Connexion demandée" : host + " demande une connexion")
                 .setMessage(msg)

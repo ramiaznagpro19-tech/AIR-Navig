@@ -199,6 +199,24 @@ public class PasswordsActivity extends Activity {
             clip.getDescription().setExtras(extras);
         }
         cm.setPrimaryClip(clip);
+        if (sensitive) {
+            // Le mot de passe ne reste pas dans le presse-papiers : effacé après 60 s s'il y est encore.
+            final String v = value == null ? "" : value;
+            final android.content.Context app = getApplicationContext();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    ClipboardManager c2 = (ClipboardManager) app.getSystemService(CLIPBOARD_SERVICE);
+                    ClipData now = c2 == null ? null : c2.getPrimaryClip();
+                    if (now != null && now.getItemCount() > 0 && v.contentEquals(String.valueOf(now.getItemAt(0).getText()))) {
+                        if (Build.VERSION.SDK_INT >= 28) c2.clearPrimaryClip();
+                        else c2.setPrimaryClip(ClipData.newPlainText("", ""));
+                    }
+                } catch (Exception ignored) {
+                }
+            }, 60_000);
+            toast(label + " copié (effacé dans 60 s)");
+            return;
+        }
         toast(label + " copié");
     }
 
