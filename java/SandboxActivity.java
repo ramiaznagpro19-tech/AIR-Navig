@@ -27,6 +27,7 @@ public class SandboxActivity extends Activity {
     private GeckoView view;
     private TextView urlView;
     private boolean canBack;
+    private String errPage, errUrl;
 
     @Override
     protected void onCreate(Bundle bundle) {
@@ -88,14 +89,16 @@ public class SandboxActivity extends Activity {
             if (isFinishing() || isDestroyed()) return;
             session = new GeckoSession(new GeckoSessionSettings.Builder()
                     .usePrivateMode(true)
+                    .contextId("air-bac-a-sable")  // ses propres cookies : rien de partagé avec tes onglets privés
                     .suspendMediaWhenInactive(true)
                     .build());
+            if (Engine.runtime != null) Engine.runtime.getStorageController().clearDataForSessionContext("air-bac-a-sable");
             session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
                 @Override
                 public void onLocationChange(@NonNull GeckoSession s, @Nullable String u,
                                              @NonNull List<GeckoSession.PermissionDelegate.ContentPermission> perms,
                                              @NonNull Boolean gesture) {
-                    if (u != null) urlView.setText(u);
+                    if (u != null) urlView.setText(errPage != null && errPage.equals(u) ? errUrl : u);
                 }
 
                 @Override
@@ -107,7 +110,8 @@ public class SandboxActivity extends Activity {
                 @Override
                 public GeckoResult<AllowOrDeny> onLoadRequest(@NonNull GeckoSession s, @NonNull LoadRequest r) {
                     String sc = Uri.parse(r.uri).getScheme();
-                    if (r.uri.startsWith("data:text/html;charset=utf-8;base64,") && !r.hasUserGesture) return GeckoResult.allow();
+                    // Seulement la page d'erreur d'AIR Navig elle-même (un site ne peut pas afficher sa propre page data:).
+                    if (errPage != null && errPage.equals(r.uri)) return GeckoResult.allow();
                     return "http".equals(sc) || "https".equals(sc) ? GeckoResult.allow() : GeckoResult.deny();
                 }
 
@@ -124,7 +128,9 @@ public class SandboxActivity extends Activity {
                     String u = uri == null ? url : uri;
                     String kind = MainActivity.errorKind(error, u);
                     android.util.Log.i("AIRNavig", "bac à sable : erreur " + kind + " (" + error.code + ") " + u);
-                    return GeckoResult.fromValue(MainActivity.errorHtml(kind, u, false, true));
+                    errUrl = u;
+                    errPage = MainActivity.errorHtml(kind, u, false, true);
+                    return GeckoResult.fromValue(errPage);
                 }
             });
             session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
@@ -212,6 +218,7 @@ public class SandboxActivity extends Activity {
         }
         // Fermer la session privée efface tout ce que le site a stocké.
         if (session != null) session.close();
+        if (Engine.runtime != null) Engine.runtime.getStorageController().clearDataForSessionContext("air-bac-a-sable");
         super.onDestroy();
     }
 }

@@ -2461,6 +2461,14 @@ public class MainActivity extends Activity {
             notice("Seules les pages des sites web peuvent être traduites");
             return;
         }
+        // Google Traduction recharge la page depuis ses serveurs : jamais pour une page de ton réseau local,
+        // ni pour une adresse qui contient un code secret (lien de connexion, de réinitialisation, jeton…).
+        Uri pu = Uri.parse(u);
+        if (isPrivateHost(pu.getHost()) || (pu.getQuery() != null && pu.getQuery().toLowerCase(Locale.ROOT)
+                .matches("(?s).*(^|&)[^=&]*(token|code|key|secret|session|sid|auth|reset|sig|signature|password|pwd|otp|ticket)[^=&]*=.*"))) {
+            notice("Page privée : elle n'est pas envoyée à Google Traduction");
+            return;
+        }
         String sl = from == null || from.isEmpty() ? "auto" : (from.toLowerCase(Locale.ROOT).startsWith("zh") ? from : baseLang(from));
         notice("Traduction en " + langName(to) + " par Google Traduction (cette langue n'est pas dans le traducteur du téléphone)");
         t.translated = true;
