@@ -9,7 +9,7 @@ const run = require('child_process').execFileSync;
 const tool = (file, ...args) => (process.platform === 'win32' ? run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args]) : run(file, args));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells }) => {
+exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, Updater, hello, cfg }) => {
   fs.mkdirSync(OUT, { recursive: true });
   const lines = [];
   const log = (s) => { lines.push(s); console.log(s); fs.writeFileSync(path.join(OUT, 'essai.txt'), lines.join('\n') + '\n'); };
@@ -24,12 +24,16 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells }) => {
     if (process.env.AIR_SMOKE_SHOTS) tool(process.env.AIR_SMOKE_SHOTS, path.join(OUT, name + '.png'));
     else fs.writeFileSync(path.join(OUT, name + '.png'), (await uiw.capturePage()).toPNG());
   };
-  setTimeout(() => { log('ECHEC essai trop long'); app.exit(1); }, 150000);
+  setTimeout(() => { log('ECHEC essai trop long'); app.exit(1); }, 420000);
 
   const srv = http.createServer((q, r) => {
     r.setHeader('content-type', 'text/html; charset=utf-8');
     if (q.url === '/fichier') { r.setHeader('content-disposition', 'attachment; filename=virus.exe'); return r.end('x'); }
     if (q.url === '/sonde') return r.end('<title>PayPal</title><h1>Ton ordinateur est infecté</h1><input type=password><script>window.open("/b");alert(1);location.href="/fichier"</script>');
+    if (q.url === '/connexion') return r.end('<title>Connexion</title><form action="/membre" method=get><input name=email type=email id=u style="width:200px;height:30px"><br><input type=password name=p id=p style="width:200px;height:30px"><br><button id=ok style="width:200px;height:40px">Entrer</button></form>');
+    if (q.url.startsWith('/membre')) return r.end('<title>Membre</title>Bienvenue');
+    if (q.url === '/fr') return r.end('<!doctype html><html lang=fr><title>Le chat dort</title><body><h1>Bonjour le monde</h1><p id=t>Le chat dort sur le toit de la <a id=x href="/b">maison rouge</a> et il est content.</p><button id=z onclick="this.dataset.ok=1">Envoyer le message</button><code>npm install</code><p>La météo est belle et les enfants jouent dans le jardin avec une balle pour le plaisir.</p></body></html>');
+    if (q.url === '/en') return r.end('<!doctype html><html lang=en><title>The cat</title><body><h1>Hello world</h1><p id=t>The cat is sleeping on the roof of the <a id=x href="/b">red house</a> and it is happy.</p></body></html>');
     if (q.url === '/b') return r.end('<title>Page B</title>page b');
     r.end('<!doctype html><html lang=en><title>Page A</title><body style="background:#fff"><h1>Bonjour AIR</h1><img src="https://doubleclick.net/x.gif" onerror="document.title=\'Page A bloque\'"><a id=l target=_blank href="/b" style="position:fixed;left:0;top:200px;width:300px;height:100px;background:#eee">lien</a><p>' + 'Un paragraphe de texte assez long pour le mode lecture, avec plusieurs mots et des virgules, pour que ce soit un vrai article. '.repeat(30) + '</p></body></html>');
   });
@@ -55,6 +59,7 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells }) => {
     const wc = main.cur.wc;
     for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x: 60, y: 240, button: 'left', clickCount: 1 });
     ok('lien « nouvel onglet »', await until(() => ev('tabs.length===2 && cur===1')) && await until(() => pg("document.title==='Page B'")));
+    ok('script de page aussi dans ces onglets', await until(() => main.cur.wc.executeJavaScriptInIsolatedWorld(999, [{ code: 'window.__airPage===1' }])));
     await ev("onKey('newtab')");
     ok('nouvel onglet (Ctrl+T) et recherche', await until(() => ev("tabs.length===3 && curSec==='search' && document.activeElement.id==='sInput'")));
     ok('recherche au-dessus de la page', main.overlay && main.win.contentView.children.at(-1) === main.ui);
@@ -77,7 +82,7 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells }) => {
     await ev("set.siteForce=false;set.siteDark='off';saveSet();applySettings('dark')");
     await wait(700);
     await ev("show('menu')");
-    ok('menu ouvert', await ev("!!document.querySelector('#tools .tool') && !/Mots de passe|Extensions/.test(document.querySelector('#tools').textContent)"));
+    ok('menu ouvert', await ev("!!document.querySelector('#tools .tool') && !/Version ordi/.test(document.querySelector('#tools').textContent)"));
     await shot('3-menu');
     await ev("show('settings')");
     await shot('4-reglages');
@@ -108,6 +113,112 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells }) => {
     ok('bac à sable', await until(() => sb.webContents.getTitle() === 'Page B') && !sb.webContents.session.isPersistent());
     sb.close();
 
+    /* --- Mots de passe --- */
+    const clic = async (x, y) => { for (const type of ['mouseDown', 'mouseUp']) main.cur.wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }); await wait(150); };
+    const tape = async (s) => { for (const c of s) main.cur.wc.sendInputEvent({ type: 'char', keyCode: c }); await wait(150); };
+    const centre = (id) => pg("(()=>{const r=document.getElementById('" + id + "').getBoundingClientRect();return [Math.round(r.left+20),Math.round(r.top+r.height/2)]})()");
+    await ev('collapse();go(' + JSON.stringify(B + '/connexion') + ')');
+    await until(() => pg("document.title==='Connexion'"));
+    await wait(700);
+    await clic(...await centre('u')); await tape('rami@exemple.fr');
+    await clic(...await centre('p')); await tape('Secret-42!');
+    ok('saisie du formulaire', await pg("document.getElementById('p').value==='Secret-42!'"));
+    await clic(...await centre('ok'));
+    ok('enregistrement proposé', await until(() => ev("!document.getElementById('pwBar').hidden && /rami@exemple.fr/.test(document.querySelector('#pwBar span').textContent)")));
+    await shot('9-mot-de-passe');
+    await ev("document.querySelector('#pwBar .yes').click()");
+    ok('mot de passe enregistré', await until(() => vault.items.length === 1 && vault.items[0].p === 'Secret-42!' && vault.items[0].u === 'rami@exemple.fr'), vault.error || vault.items.length);
+    const brut = fs.readFileSync(vault.file).toString('latin1');
+    if (process.platform === 'win32') ok('fichier chiffré', !/Secret-42|rami@/.test(brut));
+    ok('relecture du fichier', new vault.constructor(vault.file).items.length === 1);
+    await ev('go(' + JSON.stringify(B + '/connexion') + ')');
+    ok('remplissage automatique', await until(() => pg("document.getElementById('p').value==='Secret-42!' && document.getElementById('u').value==='rami@exemple.fr'")));
+    await ev('go(' + JSON.stringify(B.replace('127.0.0.1', 'localhost') + '/connexion') + ')');
+    await until(() => pg("location.hostname==='localhost' && document.readyState==='complete'"));
+    await wait(900);
+    ok('rien de rempli sur un autre site', await pg("document.getElementById('p').value===''"));
+    vault.importCsv('url,username,password\n"https://exemple.fr/x","a,b","p""q"\nhttps://deux.fr,moi,zzz\n');
+    ok('import et export CSV', vault.items.some((l) => l.u === 'a,b' && l.p === 'p"q' && l.o === 'https://exemple.fr') && vault.exportCsv().includes('"p""q"'));
+    ok('https jamais rempli en http', vault.exact('http://exemple.fr').length === 0 && vault.exact('https://www.exemple.fr').length === 1);
+    await ev("A('passwords')");
+    ok('écran des mots de passe', await until(() => ev("document.querySelectorAll('.pwi').length===3 && !/Secret-42/.test(document.body.innerHTML)")));
+    await shot('10-gestion-mots-de-passe');
+    await ev('collapse()');
+    const wh = await hello();
+    log('      Windows Hello : ' + wh.v + ' (' + wh.info.slice(0, 160).replace(/\s+/g, ' ') + ')');
+    if (process.platform === 'win32') ok('Windows Hello interrogé', /ABSENT|RESULTAT/.test(wh.info), wh.info);
+
+    /* --- Extensions --- */
+    const xd = path.join(OUT, 'extension');
+    fs.mkdirSync(xd, { recursive: true });
+    fs.writeFileSync(path.join(xd, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Essai AIR', version: '1.0', permissions: ['storage', 'tabs'], host_permissions: ['<all_urls>'], action: { default_popup: 'p.html', default_title: 'Essai' }, options_page: 'o.html', background: { service_worker: 's.js' }, content_scripts: [{ matches: ['<all_urls>'], js: ['c.js'] }] }));
+    fs.writeFileSync(path.join(xd, 'c.js'), "chrome.runtime.sendMessage('ping').then(r=>{document.documentElement.dataset.ext=r}).catch(e=>{document.documentElement.dataset.ext='err '+e.message});");
+    fs.writeFileSync(path.join(xd, 's.js'), "chrome.runtime.onMessage.addListener((m,s,r)=>{chrome.storage.local.set({n:1}).then(()=>chrome.storage.local.get('n')).then(v=>r(m==='ping'&&v.n===1?'pong':'non'));return true});");
+    fs.writeFileSync(path.join(xd, 'p.html'), '<body style="width:220px"><h3>Fenêtre</h3><p id=a></p><script src=p.js></script>');
+    fs.writeFileSync(path.join(xd, 'p.js'), "chrome.tabs.query({active:true,currentWindow:true}).then(t=>{document.getElementById('a').textContent=t[0]&&t[0].url;document.title='lu '+(t[0]&&t[0].url)});");
+    fs.writeFileSync(path.join(xd, 'o.html'), '<title>Options essai</title>options');
+    await exts.api.loadExtension(xd);
+    ok('extension listée', await until(() => ev("ADDONS.length===1 && ADDONS[0].name==='Essai AIR' && ADDONS[0].on")));
+    await ev('go(' + JSON.stringify(B + '/a') + ')');
+    ok('extension active dans les pages', await until(() => pg("document.documentElement.dataset.ext==='pong'")), await pg('document.documentElement.dataset.ext'));
+    const id = await ev('ADDONS[0].id');
+    await ev("A('addons',JSON.stringify({op:'action',id:ADDONS[0].id}))");
+    const popup = await until(() => { const p = exts.ece.api.browserAction.popup; return p && !p.isDestroyed() && p.browserWindow.webContents.getTitle().startsWith('lu http') && p.browserWindow; });
+    ok('fenêtre de l’extension et onglet actif', !!popup && popup.webContents.getTitle() === 'lu ' + B + '/a', popup && popup.webContents.getTitle());
+    await shot('11-extension');
+    if (popup) exts.ece.api.browserAction.popup.destroy();
+    const avant = await ev('tabs.length');
+    await ev("A('addons',JSON.stringify({op:'options',id:ADDONS[0].id}))");
+    ok('options de l’extension', await until(() => pg("document.title==='Options essai'")) && await ev('tabs.length') === avant + 1);
+    await ev("onKey('close')");
+    await until(() => ev('tabs.length===' + avant));
+    await ev("A('addons',JSON.stringify({op:'toggle',id:'" + id + "'}))");
+    ok('désactiver une extension', await until(() => ev('ADDONS.length===1 && !ADDONS[0].on')) && !exts.api.getExtension(id));
+
+    /* --- Traduction --- */
+    const modeles = process.env.AIR_SMOKE_MODELS;
+    if (modeles) {
+      const h = (f) => require('crypto').createHash('sha256').update(fs.readFileSync(path.join(modeles, f))).digest('hex');
+      const recs = [['model', 'model.fren.intgemm.alphas.bin'], ['lex', 'lex.50.50.fren.s2t.bin'], ['vocab', 'vocab.fren.spm']].map(([fileType, name]) => ({ fromLang: 'fr', toLang: 'en', version: '2.0', fileType, name, attachment: { hash: h(name), size: 1, location: name } }));
+      tr.get = async (u) => (/records$/.test(u) ? Buffer.from(JSON.stringify({ data: recs })) : fs.readFileSync(path.join(modeles, path.basename(u))));
+    }
+    if (modeles || process.env.AIR_SMOKE_NET) {
+      const vers = modeles ? 'en' : 'fr';
+      await ev("set.trTarget='" + vers + "';A('translate','lang:" + vers + "')");
+      await ev('go(' + JSON.stringify(B + (modeles ? '/fr' : '/en')) + ')');
+      ok('traduction proposée', await until(() => ev("!document.getElementById('trBar').hidden")), await ev("document.getElementById('trText').textContent"));
+      const lien = await pg("window.__x=document.getElementById('x');window.__x.dataset.garde='1';1");
+      await ev("document.getElementById('trDo').click()");
+      const attendu = modeles ? /cat.*roof.*red house/i : /chat.*toit.*maison rouge/i;
+      ok('page traduite sur le PC', lien && await until(async () => attendu.test(await pg("document.getElementById('t').textContent")), 60000), await pg("document.body.innerText.slice(0,300)"));
+      log('      « ' + await pg("document.getElementById('t').textContent") + ' »');
+      ok('liens d’origine gardés', await pg("document.getElementById('x')===window.__x && window.__x.dataset.garde==='1' && window.__x.textContent.length>3"));
+      if (modeles) ok('code non traduit', await pg("document.querySelector('code').textContent==='npm install'"));
+      await shot('12-traduction');
+      await ev("A('translate','restore')");
+      ok('page d’origine', await until(() => pg(modeles ? "/Bonjour le monde/.test(document.body.innerText)" : "/Hello world/.test(document.body.innerText)")));
+    }
+
+    /* --- Mise à jour --- */
+    const faux = Buffer.from('nouvelle version');
+    const sha = require('crypto').createHash('sha256').update(faux).digest('hex');
+    const maj = http.createServer((q, r) => {
+      if (q.url === '/f/x.exe') return r.end(faux);
+      const fiche = (v, digest) => ({ tag_name: v, assets: [{ name: 'AIR-Navig-Installateur-x.exe', digest, browser_download_url: M + '/f/x.exe' }] });
+      r.end(JSON.stringify([{ tag_name: 'v9.9.9', assets: [] }, fiche('windows-v1.0.2', 'sha256:' + sha), fiche(q.url === '/mauvais' ? 'windows-v8.0.0' : 'windows-v1.0.10', 'sha256:' + (q.url === '/mauvais' ? 'a'.repeat(64) : sha))]));
+    });
+    await new Promise((r) => maj.listen(0, '127.0.0.1', r));
+    const M = 'http://127.0.0.1:' + maj.address().port;
+    const U = (p, version) => new Updater('x/y', { api: M + p, prefix: M + '/f/', version });
+    const up = U('/bon', '1.0.9');
+    const tr1 = await up.find();
+    ok('nouvelle version trouvée (sans confondre avec Android)', tr1 && tr1.v === '1.0.10', tr1);
+    ok('téléchargement vérifié', fs.readFileSync((await up.download(tr1)).path).equals(faux));
+    ok('déjà à jour', await U('/bon', '1.0.10').find() === null);
+    const mv = U('/mauvais', '1.0.0');
+    ok('fichier falsifié refusé', await mv.download(await mv.find()).then(() => false, () => true));
+    maj.close();
+
     if (process.env.AIR_SMOKE_DRAG) {
       main.win.setBounds({ x: 40, y: 40, width: 900, height: 600 });
       main.win.focus();
@@ -124,10 +235,36 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells }) => {
       await ev("go('http://example.com/')");
       ok('HTTPS d’abord (site réel)', await until(() => main.cur.wc.getURL() === 'https://example.com/' && pg("/Example Domain/.test(document.title)"), 20000), main.cur.wc.getURL());
       await shot('8-site-reel');
+      await require('electron-chrome-web-store').installExtension('ddkjiahejlhfcafbddmgiahcphecmpfh', { session: main.ses, extensionsPath: exts.dir });
+      ok('extension du Chrome Web Store installée (uBlock Origin Lite)', await until(() => ev("ADDONS.some(x=>/uBlock/.test(x.name) && x.on && x.icon)"), 20000), await ev('ADDONS.map(x=>x.name)'));
+      await ev("A('addons',JSON.stringify({op:'action',id:'ddkjiahejlhfcafbddmgiahcphecmpfh'}))");
+      ok('fenêtre d’uBlock Origin Lite', await until(() => { const p = exts.ece.api.browserAction.popup; return p && !p.isDestroyed() && p.browserWindow.webContents.getURL().includes('popup') && p.browserWindow.isVisible(); }));
+      await shot('13-ublock');
+      if (exts.ece.api.browserAction.popup) exts.ece.api.browserAction.popup.destroy();
+      await ev("A('addons','browse')");
+      await wait(9000);
+      log('      Chrome Web Store : ' + main.cur.wc.getURL() + ' « ' + main.cur.wc.getTitle() + ' »');
+      await shot('14-web-store');
       await ev("go('https://expired.badssl.com/')");
       ok('certificat invalide refusé', await until(() => pg("location.pathname==='/error.html'"), 20000), main.cur.wc.getURL());
     }
   } catch (e) { bad++; log('ECHEC exception ' + (e && e.stack)); }
+  if (process.env.AIR_SMOKE_UPDATE) {
+    // Vraie mise à jour : l'installateur est servi comme une version plus récente, puis lancé à la fermeture.
+    try {
+      const f = process.env.AIR_SMOKE_UPDATE;
+      const digest = 'sha256:' + require('crypto').createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+      let M = '';
+      const s = http.createServer((q, r) => (q.url === '/f.exe' ? fs.createReadStream(f).pipe(r) : r.end(JSON.stringify([{ tag_name: 'windows-v99.0.0', assets: [{ name: 'AIR-Navig-Installateur-99.exe', digest, browser_download_url: M + '/f.exe' }] }]))));
+      await new Promise((r) => s.listen(0, '127.0.0.1', r));
+      M = 'http://127.0.0.1:' + s.address().port;
+      const u = new Updater('x/y', { api: M + '/', prefix: M });
+      u.dir = path.join(app.getPath('temp'), 'airnavig-maj');
+      ok('mise à jour automatique possible', u.can());
+      await u.download(await u.find());
+      ok('installation lancée', u.install(false));
+    } catch (e) { bad++; log('ECHEC mise à jour ' + e.stack); }
+  }
   log(bad ? bad + ' échec(s)' : 'TOUT EST BON');
   if (process.env.AIR_SMOKE_HOLD) await wait(+process.env.AIR_SMOKE_HOLD);
   app.exit(bad ? 1 : 0);

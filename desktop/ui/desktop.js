@@ -162,7 +162,7 @@
   function onBack0() { if (curSec === 'search') collapse(); else onBack(); }
 
   /* Fonctions qui n'existent pas (encore) sous Windows : retirées des menus. */
-  const HIDE = /^(Mots de passe|Extensions|Version ordi|Version ordinateur des sites)/;
+  const HIDE = /^(Version ordi|Version ordinateur des sites)/;
   const menu0 = drawMenu;
   window.drawMenu = function () {
     menu0();

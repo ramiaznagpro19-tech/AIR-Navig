@@ -12,5 +12,11 @@ Chaque envoi sur la branche `windows` lance `.github/workflows/windows.yml` : l'
 
 Sur un PC : `npm ci`, puis `npm start` pour essayer ou `npm run dist` pour fabriquer l'exe.
 
-## Pas encore disponible sous Windows
-Gestionnaire de mots de passe, extensions, traduction locale (elle passe par Google Traduction), signature de l'exe.
+## Modules
+- `passwords.js` : mots de passe chiffrés par Windows (DPAPI), import et export CSV, Windows Hello avant affichage.
+- `extensions.js` : extensions du Chrome Web Store (bibliothèques MIT `electron-chrome-extensions` et `electron-chrome-web-store`).
+- `translate.js`, `tr-worker.js` : traduction sur le PC avec Bergamot et les modèles de Firefox Translations (MPL-2.0).
+- `updater.js` : télécharge la nouvelle version, vérifie son empreinte SHA-256, l'installe à la fermeture.
+
+## Signer l'exe
+Il faut un certificat de signature de code (payant). Ajoute-le dans les secrets du dépôt : `WIN_CSC_LINK` (fichier .pfx en base64) et `WIN_CSC_KEY_PASSWORD`. La compilation signe alors toute seule.

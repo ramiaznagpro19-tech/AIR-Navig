@@ -13,6 +13,7 @@
     "dist": "npm run gen && electron-builder --win --x64 --publish never"
   },
   "devDependencies": {
+    "@browsermt/bergamot-translator": "^0.4.9",
     "electron": "45.8.2",
     "electron-builder": "26.18.0"
   },
@@ -21,22 +22,48 @@
     "productName": "AIR Navig",
     "copyright": "AIR - Rami",
     "npmRebuild": false,
-    "electronLanguages": ["fr", "en-US"],
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "smoke.js", "ui-preload.js", "gen/**/*", "build/icon.png", "package.json"],
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "*.js",
+      "gen/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
     "win": {
       "icon": "build/icon.ico",
-      "target": ["nsis", "portable"]
+      "target": [
+        "nsis",
+        "portable"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "installerLanguages": ["fr_FR"],
+      "installerLanguages": [
+        "fr_FR"
+      ],
       "language": "1036",
       "shortcutName": "AIR Navig",
       "artifactName": "AIR-Navig-Installateur-${version}.exe"
     },
-    "portable": { "artifactName": "AIR-Navig-Portable-${version}.exe" }
+    "portable": {
+      "artifactName": "AIR-Navig-Portable-${version}.exe"
+    },
+    "asarUnpack": [
+      "tr-worker.js",
+      "gen/bergamot/**"
+    ]
+  },
+  "dependencies": {
+    "electron-chrome-extensions": "^4.10.0",
+    "electron-chrome-web-store": "^0.13.0"
   }
 }

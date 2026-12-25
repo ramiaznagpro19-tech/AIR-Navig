@@ -3,3 +3,5 @@ gen/
 dist/
 essai/
 !build/
+essai-portable/
+cap/

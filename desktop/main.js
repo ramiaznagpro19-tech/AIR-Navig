@@ -6,6 +6,10 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { Vault, originOf, bare, strong, hello } = require('./passwords.js');
+const { Translator } = require('./translate.js');
+const { Updater } = require('./updater.js');
+const { Extensions } = require('./extensions.js');
 
 const SMOKE = process.argv.includes('--smoke');
 const REPO = 'ramiaznagpro19-tech/AIR-Navig';
@@ -22,6 +26,11 @@ if (!SMOKE && !app.requestSingleInstanceLock()) app.exit(0);
 
 /* ======================= Réglages gardés sur le PC ======================= */
 const cfgFile = () => path.join(app.getPath('userData'), 'air.json');
+let vault = null;
+let tr = null;
+let updater = null;
+let exts = null;
+let unlocked = 0;
 let cfg = { sites: {}, translate: 'offer', trLang: '' };
 function saveCfg() { try { fs.writeFileSync(cfgFile(), JSON.stringify(cfg)); } catch (e) { console.error(e); } }
 
@@ -218,9 +227,9 @@ class Shell {
   /* ----- Session : autorisations, téléchargements ----- */
   setup() {
     const s = this.ses;
-    if (!this.uiSes.airReady) { this.uiSes.airReady = true; serve(this.uiSes, ['chrome.html', 'chrome.js', 'bridge.js', 'desktop.js', 'desktop.css']); this.uiSes.setPermissionRequestHandler((_w, _p, cb) => cb(false)); }
+    if (!this.uiSes.airReady) { this.uiSes.airReady = true; serve(this.uiSes, ['chrome.html', 'chrome.js', 'bridge.js', 'desktop.js', 'desktop-plus.js', 'desktop.css']); this.uiSes.setPermissionRequestHandler((_w, _p, cb) => cb(false)); }
     s.setUserAgent(UA);
-    if (!s.airReady) { s.airReady = true; serve(s, ['home.html', 'home.js', 'blocked.html', 'blocked.js', 'error.html', 'error.js']); }
+    if (!s.airReady) { s.airReady = true; s.registerPreloadScript({ id: 'air-page', type: 'frame', filePath: PAGE_PREFS.preload }); serve(s, ['home.html', 'home.js', 'blocked.html', 'blocked.js', 'error.html', 'error.js']); }
     filter(s, this);
     s.setPermissionRequestHandler((wc, perm, cb, details) => {
       this.askPerm(wc, perm, details).then(cb, () => cb(false));
@@ -290,7 +299,7 @@ class Shell {
   }
   call(fn, ...args) { this.js('window.' + fn + '&&' + fn + '(' + args.map((a) => q(a === undefined ? '' : a)).join(',') + ')'); }
   about() {
-    return { creator: 'Rami', brand: 'AIR', version: app.getVersion() + ' (Windows)', signer: 'Exécutable non signé : Windows peut afficher un avertissement au premier lancement.', listSource: 'StevenBlack/hosts (licence MIT)', listHome: 'https://github.com/StevenBlack/hosts', listCount: list.hosts.size, listDate: list.date, listOrigin: list.origin, listSha: list.sha, appUpdate: updateStatus, webview: 'Chromium ' + process.versions.chrome + ' (Electron ' + process.versions.electron + ')', engine: 'Chromium', passwords: 0 };
+    return { creator: 'Rami', brand: 'AIR', version: app.getVersion() + ' (Windows)', signer: 'Exécutable non signé : Windows peut afficher un avertissement au premier lancement.', listSource: 'StevenBlack/hosts (licence MIT)', listHome: 'https://github.com/StevenBlack/hosts', listCount: list.hosts.size, listDate: list.date, listOrigin: list.origin, listSha: list.sha, appUpdate: updateStatus, webview: 'Chromium ' + process.versions.chrome + ' (Electron ' + process.versions.electron + ')', engine: 'Chromium', passwords: vault ? vault.items.length : 0 };
   }
   pushAbout() { if (!this.ui.webContents.isDestroyed()) this.ui.webContents.send('about', this.about()); }
 
@@ -325,12 +334,13 @@ class Shell {
 
   /* ----- Onglets ----- */
   addTab(id, wcExisting) {
-    const view = new WebContentsView(wcExisting ? { webContents: wcExisting } : { webPreferences: Object.assign({ session: this.ses }, PAGE_PREFS) });
+    const view = new WebContentsView(wcExisting ? { webContents: wcExisting } : { webPreferences: Object.assign({}, PAGE_PREFS, { session: this.ses, preload: undefined }) });
     view.setBackgroundColor('#ffffff');
     const wc = view.webContents;
     const t = { id, view, wc, wcId: wc.id, url: '', title: '', loading: false, lastInput: 0 };
     this.tabs.set(id, t);
     owners.set(wc.id, { win: this, tab: t });
+    if (exts && !this.incog) exts.add(wc, this.win);
     this.wire(t);
     return t;
   }
@@ -366,8 +376,14 @@ class Shell {
       t.host = hostOf(url);
       if (isInternal(url)) t.title = '';
       this.nav(t);
-      const tr = /\.translate\.goog$/.test(t.host);
-      if (tr !== !!t.translated) { t.translated = tr; if (t === this.cur) this.call('onTranslateState', JSON.stringify({ on: tr })); }
+      const was = t.translated;
+      t.route = null;
+      t.guess = '';
+      t.translated = /\.translate\.goog$/.test(t.host);
+      if (t.translated !== !!was && t === this.cur) this.call('onTranslateState', JSON.stringify({ on: t.translated }));
+      t.pw = 0;
+      this.pwState(t);
+      if (t.cred && !t.cred.nav) { const c = t.cred; c.nav = true; setTimeout(() => { if (t.cred === c) this.pwOffer(t); }, 1600); }
     });
     wc.on('did-navigate-in-page', (_e, url, main) => { if (main) { t.url = this.shown(t, url); this.nav(t); } });
     wc.on('dom-ready', () => { if (t === this.cur && t.loading) this.call('onProgress', 70); });
@@ -470,7 +486,19 @@ class Shell {
     this.win.contentView.addChildView(t.view, this.overlay ? 0 : undefined);
     this.layout();
     if (old) this.win.contentView.removeChildView(old.view);
+    if (exts && !this.incog) exts.active(t.wc);
+    this.pwState(t);
     if (!this.overlay) t.wc.focus();
+  }
+  /* Onglet ouvert par l'appli elle-même ou par une extension. */
+  openTab(url, active) {
+    const t = this.addTab('x' + Date.now().toString(36) + (++seq));
+    t.url = url;
+    if (active) this.select(t);
+    this.call('onNewTab', JSON.stringify({ id: t.id, url, opener: '', active }));
+    if (isWeb(url) || /^chrome-extension:/i.test(url)) t.wc.loadURL(url).catch(() => {});
+    else t.wc.loadURL(BASE + 'home.html').catch(() => {});
+    return t;
   }
   switchTab(id, url) {
     let t = this.tabs.get(id);
@@ -502,7 +530,7 @@ class Shell {
     }
     if (/^file:/i.test(url)) {
       if (!this.perms.local) { this.call('onNotice', 'Fichiers locaux coupés dans Autorisations des sites'); return; }
-    } else if (!isWeb(url) && url !== 'about:blank') return;
+    } else if (!isWeb(url) && !/^chrome-extension:/i.test(url) && url !== 'about:blank') return;
     wc.loadURL(url).catch(() => {});
   }
   reload() {
@@ -546,6 +574,8 @@ class Shell {
 
   /* ----- Messages des pages (content.js) ----- */
   page(t, m) {
+    if (this.pwPage(t, m)) return;
+    if ('langguess' in m) { t.guess = String(m.langguess || ''); return; }
     if (t !== this.cur) return;
     if ('readerable' in m) {
       this.call('onReaderable', !!m.readerable);
@@ -556,15 +586,20 @@ class Shell {
     if (m.scan && m.scan.scam && m.scan.scam.length && isWeb(t.url)) this.call('onScamWarn', m.scan);
   }
   trTarget() { return cfg.trLang || app.getLocale().split('-')[0] || 'fr'; }
-  offer(t, lang) {
+  async offer(t, lang) {
     const to = this.trTarget();
-    const l = lang.toLowerCase().split('-')[0];
-    if (!/^[a-z]{2,3}$/.test(l) || l === to.split('-')[0] || t.translated || !isWeb(t.url) || isPrivate(hostOf(t.url))) return;
-    if (cfg.translate === 'auto') { this.translate('do:' + to); return; }
+    const l = (t.guess || lang).toLowerCase().split('-')[0];
+    t.lang = /^[a-z]{2,3}$/.test(l) ? l : '';
+    if (!t.lang || l === to.toLowerCase().split('-')[0] || t.translated || cfg.translate === 'off' || !isWeb(t.url)) return;
+    if (cfg.translate === 'auto') {
+      // En automatique, uniquement sur le PC : rien n'est envoyé à Google sans que tu le demandes.
+      if (await tr.route(l, to).catch(() => null) && t === this.cur && !t.translated) this.translate('do:' + to);
+      return;
+    }
     const names = new Intl.DisplayNames(['fr'], { type: 'language' });
-    if (cfg.translate === 'offer') this.call('onTranslateOffer', names.of(l), names.of(to));
+    this.call('onTranslateOffer', names.of(l), names.of(to));
   }
-  translate(a) {
+  async translate(a) {
     const i = a.indexOf(':');
     const op = i < 0 ? a : a.slice(0, i);
     const v = i < 0 ? '' : a.slice(i + 1);
@@ -572,12 +607,139 @@ class Shell {
     if (op === 'lang') { cfg.trLang = v; saveCfg(); }
     const t = this.cur;
     if (!t) return;
-    if (op === 'do') {
-      if (!isWeb(t.url)) { this.call('onNotice', 'Ouvre un site web pour le traduire'); return; }
-      t.original = t.translated ? t.original : t.url;
-      this.go('https://translate.google.com/translate?sl=auto&tl=' + encodeURIComponent(v || this.trTarget()) + '&u=' + encodeURIComponent(t.original || t.url));
+    if (op === 'restore') {
+      if (t.route) t.wc.reload(); else if (t.original) this.go(t.original);
+      return;
     }
-    if (op === 'restore' && t.original) this.go(t.original);
+    if (op !== 'do') return;
+    if (!isWeb(t.url)) { this.call('onNotice', 'Ouvre un site web pour le traduire'); return; }
+    const to = v || this.trTarget();
+    if (t.route) { t.again = to; t.wc.reload(); return; }
+    const url = t.wc.getURL();
+    let route = null;
+    try { if (t.lang) route = await tr.route(t.lang, to); } catch (e) { console.error('Catalogue', e.message); this.call('onNotice', 'Langues de traduction injoignables : vérifie ta connexion'); return; }
+    if (route) {
+      try {
+        const mo = Math.round(await tr.size(route) / 1048576);
+        this.call('onNotice', mo ? 'Téléchargement de la langue (' + mo + ' Mo, une seule fois)…' : 'Traduction sur ton PC…');
+        await tr.prepare(route);
+        if (t.wc.isDestroyed() || t.wc.getURL() !== url) return;
+        t.route = route;
+        t.translated = true;
+        t.wc.send('page', { trstart: 1 });
+        if (t === this.cur) this.call('onTranslateState', JSON.stringify({ on: true, doc: t.lang }));
+      } catch (e) { console.error('Traduction', e); this.call('onNotice', 'Traduction impossible : ' + e.message); }
+      return;
+    }
+    this.call('onNotice', 'Langue inconnue du traducteur du PC : traduction par Google');
+    t.original = t.translated ? t.original : t.url;
+    this.go('https://translate.google.com/translate?sl=auto&tl=' + encodeURIComponent(to) + '&u=' + encodeURIComponent(t.original || t.url));
+  }
+
+  /* ----- Mots de passe ----- */
+  pwState(t) { if (t === this.cur) this.call('onPwState', { fields: t.pw || 0, count: t.pw && isWeb(t.url) ? vault.near(originOf(t.url)).length : 0 }); }
+  pwPage(t, m) {
+    if ('pwfields' in m) {
+      t.pw = +m.pwfields || 0;
+      // Le formulaire est revenu après l'envoi : connexion refusée, on n'enregistre pas.
+      if (t.pw && t.cred && t.cred.nav && !t.cred.shown && t.cred.host === t.host) t.cred = null;
+      this.pwState(t);
+      return true;
+    }
+    if (m.creduser) { t.credUser = { user: String(m.creduser).slice(0, 300), at: Date.now() }; return true; }
+    if (m.cred && typeof m.cred.pass === 'string') {
+      const o = originOf(t.wc.getURL());
+      if (!o || !m.cred.pass) return true;
+      const user = String(m.cred.user || '') || (t.credUser && Date.now() - t.credUser.at < 300000 ? t.credUser.user : '');
+      t.cred = { origin: o, host: t.host, user, pass: m.cred.pass };
+      return true;
+    }
+    if (m.credgone) { if (t.cred && !t.cred.nav) this.pwOffer(t); return true; }
+    return false;
+  }
+  pwOffer(t) {
+    const c = t.cred;
+    if (!c || c.shown || this.incog || vault.error || cfg.pwSave === false || vault.never.has(c.origin)) return;
+    const same = vault.exact(c.origin).find((l) => l.u === c.user);
+    if (same && same.p === c.pass) { vault.used(same); t.cred = null; return; }
+    c.shown = true;
+    this.cred = c;
+    this.call('onPwOffer', { host: bare(c.origin), user: c.user, update: !!same });
+  }
+  /* Réponse donnée au seul document qui l'a demandée. */
+  pwAsk(t, what, origin) {
+    origin = originOf(origin);
+    if (!origin) return null;
+    if (what === 'grant') {
+      const g = t.grant;
+      t.grant = null;
+      return g && g.origin === origin && Date.now() - g.at < 5000 ? g.value : null;
+    }
+    if (cfg.pwFill === false) return null;
+    const l = vault.exact(origin)[0];
+    return l ? { user: l.u, pass: l.p } : null;
+  }
+  pwGive(t, value) { t.grant = { origin: originOf(t.wc.getURL()), at: Date.now(), value }; t.wc.send('page', { pwask: 1 }); }
+  pwMenu(t) {
+    const o = isWeb(t.url) ? originOf(t.wc.getURL()) : '';
+    const near = o ? vault.near(o) : [];
+    return near.slice(0, 12).map((l) => ({ label: (l.u || '(sans identifiant)') + (bare(l.o) === bare(o) ? '' : ' — ' + bare(l.o)), click: () => { vault.used(l); this.pwGive(t, { user: l.u, pass: l.p }); } }))
+      .concat(near.length ? [{ type: 'separator' }] : [])
+      .concat(o ? [{ label: 'Proposer un mot de passe fort', click: () => this.pwGive(t, { fresh: strong() }) }] : [])
+      .concat([{ label: 'Gérer les mots de passe…', click: () => this.call('show', 'pass') }]);
+  }
+  async unlock() {
+    if (Date.now() - unlocked < 120000) return true;
+    const h = await hello();
+    if (h.v === 'non') return false;
+    if (h.v === 'absent') {
+      const r = await dialog.showMessageBox(this.win, { type: 'warning', title: 'Mots de passe', message: 'Afficher tes mots de passe ?', detail: 'Windows Hello (code, visage ou empreinte) n’est pas configuré sur ce PC : vérifie que personne ne regarde ton écran.', buttons: ['Continuer', 'Annuler'], defaultId: 1, cancelId: 1, noLink: true });
+      if (r.response !== 0) return false;
+    }
+    unlocked = Date.now();
+    return true;
+  }
+  pwList() { this.call('onPwList', { items: vault.list(), error: vault.error, save: cfg.pwSave !== false, fill: cfg.pwFill !== false }); shells.forEach((s) => s.pushAbout()); }
+  async pw(m) {
+    const l = m.id && vault.byId(m.id);
+    switch (m.op) {
+      case 'list': this.pwList(); break;
+      case 'save': if (this.cred) { vault.put(this.cred.origin, this.cred.user, this.cred.pass); this.cred = null; this.call('onNotice', 'Mot de passe enregistré'); this.pwList(); } break;
+      case 'never': if (this.cred) { vault.never.add(this.cred.origin); vault.save(); } this.cred = null; break;
+      case 'no': this.cred = null; break;
+      case 'menu': if (this.cur) Menu.buildFromTemplate(this.pwMenu(this.cur)).popup({ window: this.win }); break;
+      case 'copyuser': if (l) { clipboard.writeText(l.u); this.call('onNotice', 'Identifiant copié'); } break;
+      case 'copy':
+        if (l && await this.unlock()) {
+          clipboard.writeText(l.p);
+          setTimeout(() => { if (clipboard.readText() === l.p) clipboard.clear(); }, 45000);
+          this.call('onNotice', 'Mot de passe copié (effacé du presse-papiers dans 45 secondes)');
+        }
+        break;
+      case 'show': if (l && await this.unlock()) this.call('onPwShow', l.g, l.p); break;
+      case 'del': vault.remove(m.id); this.pwList(); break;
+      case 'add':
+        if (!vault.put(m.url, String(m.user || ''), String(m.pass || ''))) this.call('onNotice', vault.error || 'Indique une adresse et un mot de passe');
+        this.pwList();
+        break;
+      case 'strong': this.call('onPwStrong', strong()); break;
+      case 'opt': cfg[m.k === 'fill' ? 'pwFill' : 'pwSave'] = !!m.v; saveCfg(); break;
+      case 'import': {
+        const r = await dialog.showOpenDialog(this.win, { title: 'Importer un fichier CSV (Chrome, Edge, Firefox, Bitwarden…)', filters: [{ name: 'CSV', extensions: ['csv'] }], properties: ['openFile'] });
+        if (!r.filePaths[0]) break;
+        try { this.call('onNotice', vault.importCsv(fs.readFileSync(r.filePaths[0], 'utf8')) + ' mot(s) de passe importé(s). Pense à supprimer le fichier CSV : il n’est pas chiffré.'); }
+        catch (e) { this.call('onNotice', 'Import impossible : ' + e.message); }
+        this.pwList();
+        break;
+      }
+      case 'export': {
+        if (!await this.unlock()) break;
+        const r = await dialog.showSaveDialog(this.win, { title: 'Exporter (fichier NON chiffré)', defaultPath: path.join(app.getPath('documents'), 'mots-de-passe-air-navig.csv'), filters: [{ name: 'CSV', extensions: ['csv'] }] });
+        if (r.filePath) { fs.writeFileSync(r.filePath, vault.exportCsv()); this.call('onNotice', 'Exporté. Attention : ce fichier n’est pas chiffré.'); }
+        break;
+      }
+      default: break;
+    }
   }
 
   /* ----- Commandes de l'interface (les mêmes que sur Android) ----- */
@@ -658,6 +820,16 @@ class Shell {
         updateList().then((m) => { this.call('onNotice', m); shells.forEach((s) => s.pushAbout()); });
         break;
       case 'update': checkUpdate(this, true); break;
+      case 'autoupd': cfg.autoUpdate = a === '1'; saveCfg(); break;
+      case 'passwords': this.call('show', 'pass'); break;
+      case 'pw': this.pw(JSON.parse(a)).catch((e) => { console.error(e); this.call('onNotice', 'Mots de passe : ' + e.message); }); break;
+      case 'addons': {
+        if (!exts || this.incog) { this.call('onAddons', '[]'); break; }
+        const m = a[0] === '{' ? JSON.parse(a) : { op: a };
+        if (m.op === 'list') this.call('onAddons', JSON.stringify(exts.list()));
+        else exts.cmd(this, m).catch((e) => { console.error(e); this.call('onNotice', 'Extension : ' + e.message.slice(0, 150)); });
+        break;
+      }
       case 'reader': if (wc) wc.send('page', { reader: 1 }); break;
       case 'pip':
         if (wc) wc.executeJavaScript("(async()=>{if(document.pictureInPictureElement){await document.exitPictureInPicture();return 1}const v=[...document.querySelectorAll('video')].filter(x=>x.readyState>1).sort((a,b)=>(!b.paused-!a.paused)||b.clientWidth-a.clientWidth)[0];if(!v)return 0;await v.requestPictureInPicture();return 1})()", true)
@@ -739,6 +911,7 @@ class Shell {
     if (p.isEditable) {
       (p.dictionarySuggestions || []).slice(0, 4).forEach((s) => m.push({ label: s, click: () => wc.replaceMisspelling(s) }));
       sep();
+      if (p.formControlType === 'input-password' || t.pw) { m.push({ label: 'Mots de passe', submenu: this.pwMenu(t) }); sep(); }
       m.push(...this.editMenu(p));
     } else if (p.selectionText.trim()) {
       const s = p.selectionText.trim();
@@ -748,6 +921,7 @@ class Shell {
       m.push({ label: 'Précédent', enabled: h.canGoBack(), click: () => h.goBack() }, { label: 'Suivant', enabled: h.canGoForward(), click: () => h.goForward() }, { label: 'Actualiser', click: () => this.reload() },
         { type: 'separator' }, { label: 'Imprimer…', click: () => this.cmd('print', '') });
     }
+    if (exts && !this.incog) { const x = exts.ece.getContextMenuItems(wc, p); if (x.length) { sep(); m.push(...x); } }
     sep();
     m.push({ label: 'Inspecter', click: () => wc.inspectElement(p.x, p.y) });
     Menu.buildFromTemplate(m).popup({ window: this.win });
@@ -819,28 +993,35 @@ function probe(url) {
 
 /* ======================= Mises à jour de l'exe ======================= */
 let updateStatus = 'versions Windows publiées sur GitHub';
-const verNum = (v) => v.split('.').reduce((n, x) => n * 100000 + (parseInt(x, 10) || 0), 0);
 async function checkUpdate(win, manual) {
+  const say = (m) => win.call('onNotice', m);
   try {
-    const r = await net.fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=50', { headers: { accept: 'application/vnd.github+json' } });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const best = (await r.json()).filter((x) => /^windows-v\d+\.\d+\.\d+$/.test(x.tag_name) && !x.draft).map((x) => ({ v: x.tag_name.slice(9), tag: x.tag_name })).sort((a, b) => verNum(b.v) - verNum(a.v))[0];
-    if (best && verNum(best.v) > verNum(app.getVersion())) {
-      updateStatus = 'version ' + best.v + ' disponible';
-      if (!manual) win.call('onNotice', 'Nouvelle version ' + best.v + ' disponible (Réglages › À propos)');
-      else {
-        const a = await dialog.showMessageBox(win.win, { type: 'info', title: 'Mise à jour', message: 'AIR Navig ' + best.v + ' est disponible.', detail: 'La page de téléchargement va s’ouvrir. Installe la nouvelle version par-dessus l’ancienne : tes réglages sont gardés.', buttons: ['Ouvrir la page', 'Plus tard'], cancelId: 1, noLink: true });
-        if (a.response === 0) win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + best.tag);
-      }
+    if (updater.ready && manual) { askRestart(win); return; }
+    const u = await updater.find();
+    if (!u) { updateStatus = 'à jour'; if (manual) say('AIR Navig est à jour (' + app.getVersion() + ')'); }
+    else if (updater.can() && u.file && (manual || cfg.autoUpdate !== false)) {
+      updateStatus = 'téléchargement de la version ' + u.v;
+      if (manual) say('Téléchargement de la version ' + u.v + '…');
+      shells.forEach((s) => s.pushAbout());
+      await updater.download(u);
+      updateStatus = 'version ' + u.v + ' prête, installée à la fermeture';
+      if (manual) askRestart(win); else say('Version ' + u.v + ' prête : elle s’installera quand tu fermeras AIR Navig');
     } else {
-      updateStatus = 'à jour';
-      if (manual) win.call('onNotice', 'AIR Navig est à jour (' + app.getVersion() + ')');
+      updateStatus = 'version ' + u.v + ' disponible';
+      if (!manual) say('Nouvelle version ' + u.v + ' disponible (Menu › À propos)');
+      else win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + u.tag);
     }
   } catch (e) {
-    if (manual) win.call('onNotice', 'Vérification impossible (' + e.message + ')');
+    updateStatus = 'vérification impossible';
+    if (manual) say('Mise à jour impossible (' + e.message + ')');
   }
   shells.forEach((s) => s.pushAbout());
 }
+async function askRestart(win) {
+  const r = await dialog.showMessageBox(win.win, { type: 'info', title: 'Mise à jour', message: 'AIR Navig ' + updater.ready.v + ' est prêt.', detail: 'Tes onglets, réglages et mots de passe sont gardés.', buttons: ['Redémarrer maintenant', 'À la fermeture'], cancelId: 1, noLink: true });
+  if (r.response === 0 && updater.install(true)) app.quit();
+}
+app.on('quit', () => { if (updater && updater.ready && !SMOKE && cfg.autoUpdate !== false) updater.install(false); });
 
 /* ======================= Messages ======================= */
 ipcMain.on('ui', (e, c, a) => {
@@ -860,8 +1041,16 @@ ipcMain.on('page', (e, m) => {
 });
 ipcMain.handle('page-ask', (e, what) => {
   const o = owners.get(e.sender.id);
+  if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame) return null;
+  if (what === 'login' || what === 'grant') return o && o.win ? o.win.pwAsk(o.tab, what, e.senderFrame.url) : null;
   if (what === 'reader') return cfg.reader || null;
   return what === 'look' && o && o.win ? o.win.look : null;
+});
+
+ipcMain.handle('page-tr', async (e, texts) => {
+  const o = owners.get(e.sender.id);
+  if (!o || !o.tab || !o.tab.route || !Array.isArray(texts)) return null;
+  return tr.translate(o.tab.route, texts.slice(0, 200).map((x) => String(x).slice(0, 20000)));
 });
 
 /* ======================= Démarrage ======================= */
@@ -888,11 +1077,27 @@ app.whenReady().then(() => {
   try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(cfgFile(), 'utf8'))); } catch (e) { /* premier lancement */ }
   UA = session.defaultSession.getUserAgent().replace(/ (Electron|AIR Navig|AIRNavig|air-navig-windows)\/[^ ]+/gi, '');
   loadList();
+  if (SMOKE && process.platform === 'linux') require('electron').safeStorage.setUsePlainTextEncryption(true);
+  vault = new Vault(path.join(app.getPath('userData'), 'logins.bin'));
+  tr = new Translator(app.getPath('userData'), __dirname);
+  updater = new Updater(REPO);
+  const byWc = (wc) => { const o = owners.get(wc.id); return o && o.win ? o : null; };
+  const normal = () => [...shells].filter((s) => !s.incog);
+  exts = new Extensions(session.fromPartition('persist:web'), path.join(app.getPath('userData'), 'Extensions'), {
+    cfg, save: saveCfg,
+    byWindow: (id) => normal().find((s) => s.win.id === id),
+    focused: () => normal().find((s) => s.win.isFocused()) || normal()[0],
+    select: (wc) => { const o = byWc(wc); if (o && o.win.cur !== o.tab) o.win.call('selectTab', o.tab.id); },
+    remove: (wc) => { const o = byWc(wc); if (o && o.win.tabs.has(o.tab.id)) o.win.call('onTabClosed', o.tab.id); },
+    changed: () => normal().forEach((s) => s.call('onAddons', JSON.stringify(exts.list()))),
+  });
+  exts.start().catch((e) => console.error('Extensions', e));
   nativeTheme.on('updated', () => { if (nativeTheme.themeSource === 'system') shells.forEach((s) => s.call('onSysDark', nativeTheme.shouldUseDarkColors)); });
   const u = argUrl(process.argv);
   const main = new Shell({ url: isWeb(u) ? u : '' });
   if (u && !isWeb(u)) main.call('openUrl', u);
-  if (SMOKE) { require('./smoke.js').run({ main, Shell, probe, sandbox, UA, list, shells }); return; }
+  if (SMOKE) { require('./smoke.js').run({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, Updater, hello, cfg }); return; }
   const stale = () => { try { return Date.now() - fs.statSync(listFile()).mtimeMs > 7 * 864e5; } catch (e) { return true; } };
+  setInterval(() => { if (shells.size && !updater.ready) checkUpdate([...shells][0], false); }, 6 * 3600e3);
   setTimeout(() => { checkUpdate(main, false); if (stale()) updateList().then(() => shells.forEach((s) => s.pushAbout())); }, 8000);
 });

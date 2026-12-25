@@ -1,0 +1,137 @@
+/* Traduction sur le PC : moteur Bergamot + modèles de Firefox Translations, téléchargés une fois depuis Mozilla.
+ * Le texte des pages ne quitte jamais l'ordinateur. */
+'use strict';
+const { net } = require('electron');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { Worker } = require('worker_threads');
+
+const RECORDS = 'https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records';
+const FILES = 'https://firefox-settings-attachments.cdn.mozilla.net/';
+const ALIAS = { 'zh-cn': ['zh-hans', 'zh'], 'zh-tw': ['zh-hant'], zh: ['zh-hans', 'zh'], no: ['nb', 'no', 'nn'], nb: ['nb', 'no'], tl: ['tl', 'fil'], he: ['he', 'iw'] };
+const names = (l) => { l = String(l || '').toLowerCase(); return ALIAS[l] || [l, l.split('-')[0]]; };
+const real = (dir) => dir.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+
+class Translator {
+  constructor(dataDir, appDir) {
+    this.dir = path.join(dataDir, 'traduction');
+    this.app = real(appDir + path.sep);
+    this.seq = 0;
+    this.wait = new Map();
+    this.ready = new Map();
+  }
+
+  async get(url) {
+    const r = await net.fetch(url, { credentials: 'omit' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return Buffer.from(await r.arrayBuffer());
+  }
+
+  /* Catalogue des langues : gardé une semaine. */
+  catalog() {
+    if (!this.cat) this.cat = this.loadCatalog().catch((e) => { this.cat = null; throw e; });
+    return this.cat;
+  }
+  async loadCatalog() {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const f = path.join(this.dir, 'catalogue.json');
+    let data = null;
+    try { if (Date.now() - fs.statSync(f).mtimeMs < 7 * 864e5) data = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* à télécharger */ }
+    if (!data) {
+      try { data = JSON.parse((await this.get(RECORDS)).toString('utf8')).data; fs.writeFileSync(f, JSON.stringify(data)); }
+      catch (e) { try { data = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (x) { throw e; } }
+    }
+    const pairs = new Map();
+    for (const r of data) {
+      const from = String(r.fromLang || r.sourceLanguage || '').toLowerCase();
+      const to = String(r.toLang || r.targetLanguage || '').toLowerCase();
+      const m = /^(\d+)\.(\d+)$/.exec(r.version || '');
+      if (!from || !to || !m || +m[1] > 2 || !r.attachment || (r.filter_expression && /android/i.test(r.filter_expression) && !/!=\s*['"]android|not\s/i.test(r.filter_expression))) continue;
+      const key = from + '>' + to;
+      if (!pairs.has(key)) pairs.set(key, new Map());
+      const v = +m[1] * 1000 + +m[2];
+      const set = pairs.get(key);
+      if (!set.has(v)) set.set(v, {});
+      set.get(v)[r.fileType] = { hash: r.attachment.hash, size: r.attachment.size, url: FILES + r.attachment.location, name: r.name };
+    }
+    const best = new Map();
+    for (const [key, set] of pairs) {
+      const v = [...set.keys()].sort((a, b) => b - a).find((x) => { const s = set.get(x); return s.model && s.lex && (s.vocab || (s.srcvocab && s.trgvocab)); });
+      if (v !== undefined) best.set(key, set.get(v));
+    }
+    return best;
+  }
+
+  /* Chemin de traduction : direct, ou en passant par l'anglais. null si la langue n'est pas connue. */
+  async route(from, to) {
+    const cat = await this.catalog();
+    const find = (a, b) => { for (const x of names(a)) for (const y of names(b)) if (cat.has(x + '>' + y)) return { from: x, to: y }; return null; };
+    const direct = find(from, to);
+    if (direct) return [direct];
+    const a = find(from, 'en');
+    const b = find('en', to);
+    return a && b ? [a, b] : null;
+  }
+  async size(route) {
+    const cat = await this.catalog();
+    let n = 0;
+    for (const m of route) for (const f of Object.values(cat.get(m.from + '>' + m.to))) if (!fs.existsSync(path.join(this.dir, f.hash))) n += f.size;
+    return n;
+  }
+  async file(f) {
+    const p = path.join(this.dir, f.hash);
+    const good = (b) => crypto.createHash('sha256').update(b).digest('hex') === f.hash;
+    let b = null;
+    try { b = fs.readFileSync(p); } catch (e) { /* pas encore téléchargé */ }
+    if (!b || !good(b)) {
+      b = await this.get(f.url);
+      if (!good(b)) throw new Error('fichier de langue abîmé');
+      fs.writeFileSync(p + '.tmp', b);
+      fs.renameSync(p + '.tmp', p);
+    }
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+  }
+
+  start() {
+    if (this.worker) return;
+    const w = new Worker(path.join(this.app, 'tr-worker.js'), { workerData: { dir: path.join(this.app, 'gen', 'bergamot') } });
+    this.worker = w;
+    this.ready.clear();
+    const dead = (e) => { if (this.worker !== w) return; this.worker = null; this.init = null; this.ready.clear(); for (const p of this.wait.values()) p.reject(e); this.wait.clear(); };
+    w.on('message', (m) => { const p = this.wait.get(m.id); if (!p) return; this.wait.delete(m.id); if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result); });
+    w.on('error', dead);
+    w.on('exit', () => dead(new Error('traducteur arrêté')));
+    w.unref();
+    this.init = this.call('initialize', { cacheSize: 0 });
+  }
+  call(name, ...args) {
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.stop(), 5 * 60000); // libère la mémoire
+    return new Promise((resolve, reject) => { const id = ++this.seq; this.wait.set(id, { resolve, reject }); this.worker.postMessage({ id, name, args }); });
+  }
+  stop() { if (this.worker) this.worker.terminate(); }
+
+  prepare(route) {
+    this.start();
+    return Promise.all(route.map((m) => {
+      const key = m.from + '>' + m.to;
+      if (this.ready.has(key)) return this.ready.get(key);
+      const job = (async () => {
+        const s = (await this.catalog()).get(key);
+        const [model, shortlist, ...vocabs] = await Promise.all([s.model, s.lex].concat(s.vocab ? [s.vocab] : [s.srcvocab, s.trgvocab]).map((f) => this.file(f)));
+        await this.init;
+        await this.call('loadTranslationModel', m, { model, shortlist, vocabs, config: /intgemm8\.bin$/.test(s.model.name) ? { 'gemm-precision': 'int8shiftAll' } : {} });
+      })();
+      this.ready.set(key, job);
+      job.catch(() => this.ready.delete(key));
+      return job;
+    }));
+  }
+  async translate(route, texts) {
+    await this.prepare(route);
+    const r = await this.call('translate', { models: route, texts: texts.map((text) => ({ text, html: true, qualityScores: false })) });
+    return r.map((x) => x.target.text);
+  }
+}
+module.exports = { Translator };

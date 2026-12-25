@@ -83,3 +83,20 @@ html.sec-search .row:focus{background:var(--bar2);outline:none}
 html.sec-search .chips{margin:8px 6px 2px}
 html.sec-search:not(.pos-top):not(.pos-right) #full{top:auto;bottom:8px}
 .stab .gl{display:flex}.stab .gl svg{width:16px;height:16px}
+
+/* Mots de passe */
+#pwBar{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 14px;font-size:13px;background:color-mix(in srgb,var(--accent) 12%,transparent);border-top:1px solid var(--line);order:7}
+#pwBar svg{width:17px;height:17px;color:var(--accent);flex:none}
+#pwBar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pwBar button{padding:6px 12px;border-radius:10px;font-weight:600;font-size:12.5px}
+#pwBar .yes{background:var(--accent);color:var(--onaccent,#fff)}
+html.pos-right #pwBar{display:none}
+.pwtop{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#pwForm{padding:12px!important}
+#pwForm .inp{margin-bottom:8px}
+.pwi button{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--muted);flex:none}
+.pwi button:hover{background:var(--bar2);color:var(--text)}
+.pwi button svg{width:17px;height:17px}
+.pwi .t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pwi code{display:block;margin-top:4px;font-size:13px;user-select:text;word-break:break-all;color:var(--accent2)}
+.pwi code[hidden]{display:none}
