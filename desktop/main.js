@@ -820,7 +820,7 @@ class Shell {
         updateList().then((m) => { this.call('onNotice', m); shells.forEach((s) => s.pushAbout()); });
         break;
       case 'update': checkUpdate(this, true); break;
-      case 'restart': if (updater.ready && updater.install(true)) app.quit(); break;
+      case 'install': if (offered) runUpdate(this, offered); break;
       case 'autoupd': cfg.autoUpdate = a === '1'; saveCfg(); break;
       case 'passwords': this.call('show', 'pass'); break;
       case 'pw': this.pw(JSON.parse(a)).catch((e) => { console.error(e); this.call('onNotice', 'Mots de passe : ' + e.message); }); break;
@@ -1008,11 +1008,29 @@ function toast(title, body, click) {
   return n;
 }
 const engineText = (u) => (u.engine ? ' avec le moteur Chromium ' + u.engine : '');
+/* Rien n'est installé sans accord : on prévient, et l'utilisateur choisit. */
+let offered = null;
 function announce(u) {
   if (told === u.v) return;
   told = u.v;
-  toast('Mise à jour prête', 'AIR Navig ' + u.v + engineText(u) + ' s’installera à la fermeture. Clique pour redémarrer maintenant.', (s) => askRestart(s));
-  shells.forEach((s) => s.call('onUpdateReady', { v: u.v, engine: u.engine || '' }));
+  toast('Mise à jour disponible', 'AIR Navig ' + u.v + engineText(u) + '. Clique pour choisir.', (s) => askUpdate(s, u));
+  shells.forEach((s) => { if (!s.incog) s.call('onUpdate', { v: u.v, engine: u.engine || '' }); });
+}
+async function askUpdate(win, u) {
+  const r = await dialog.showMessageBox(win.win, { type: 'question', title: 'Mise à jour', message: 'Installer AIR Navig ' + u.v + engineText(u) + ' ?', detail: 'AIR Navig télécharge la mise à jour, puis redémarre. Tes onglets, réglages et mots de passe sont gardés.', buttons: ['Installer', 'Plus tard'], defaultId: 0, cancelId: 1, noLink: true });
+  if (r.response === 0) await runUpdate(win, u);
+}
+async function runUpdate(win, u) {
+  const page = () => win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + u.tag);
+  if (!updater.can() || !u.file) { page(); return; }
+  try {
+    win.call('onNotice', 'Téléchargement de la mise à jour ' + u.v + '…');
+    await updater.download(u);
+    if (updater.install(true)) app.quit();
+  } catch (e) {
+    win.call('onNotice', 'Mise à jour impossible (' + e.message + ')');
+    win.call('onUpdate', { v: u.v, engine: u.engine || '' });
+  }
 }
 /* Premier lancement après une mise à jour : on le dit. */
 function sayUpdated(win) {
@@ -1029,35 +1047,19 @@ function sayUpdated(win) {
   win.call('onNotice', 'AIR Navig mis à jour : ' + m);
 }
 async function checkUpdate(win, manual) {
-  const say = (m) => win.call('onNotice', m);
+  if (!manual && cfg.autoUpdate === false) return;
   try {
-    if (updater.ready && manual) { askRestart(win); return; }
     const u = await updater.find();
-    if (!u) { updateStatus = 'à jour'; if (manual) say('AIR Navig est à jour (' + app.getVersion() + ')'); }
-    else if (updater.can() && u.file && (manual || cfg.autoUpdate !== false)) {
-      updateStatus = 'téléchargement de la version ' + u.v;
-      if (manual) say('Téléchargement de la version ' + u.v + '…');
-      shells.forEach((s) => s.pushAbout());
-      await updater.download(u);
-      updateStatus = 'version ' + u.v + ' prête, installée à la fermeture';
-      announce(u);
-      if (manual) askRestart(win);
-    } else {
-      updateStatus = 'version ' + u.v + ' disponible';
-      if (!manual) { if (told !== u.v) { told = u.v; toast('Nouvelle version disponible', 'AIR Navig ' + u.v + engineText(u) + '. Clique pour ouvrir la page.', () => win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + u.tag)); say('Nouvelle version ' + u.v + ' disponible (Menu › À propos)'); } }
-      else win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + u.tag);
-    }
+    offered = u;
+    updateStatus = u ? 'version ' + u.v + ' disponible' : 'à jour';
+    if (u) { if (manual) askUpdate(win, u); else announce(u); }
+    else if (manual) win.call('onNotice', 'AIR Navig est à jour (' + app.getVersion() + ')');
   } catch (e) {
     updateStatus = 'vérification impossible';
-    if (manual) say('Mise à jour impossible (' + e.message + ')');
+    if (manual) win.call('onNotice', 'Vérification impossible (' + e.message + ')');
   }
   shells.forEach((s) => s.pushAbout());
 }
-async function askRestart(win) {
-  const r = await dialog.showMessageBox(win.win, { type: 'info', title: 'Mise à jour', message: 'AIR Navig ' + updater.ready.v + ' est prêt.', detail: 'Tes onglets, réglages et mots de passe sont gardés.', buttons: ['Redémarrer maintenant', 'À la fermeture'], cancelId: 1, noLink: true });
-  if (r.response === 0 && updater.install(true)) app.quit();
-}
-app.on('quit', () => { if (updater && updater.ready && !SMOKE && cfg.autoUpdate !== false) updater.install(false); });
 
 /* ======================= Messages ======================= */
 ipcMain.on('ui', (e, c, a) => {
@@ -1135,6 +1137,6 @@ app.whenReady().then(() => {
   if (SMOKE) { require('./smoke.js').run({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, toast, Updater, hello, cfg }); return; }
   setTimeout(() => sayUpdated(main), 2500);
   const stale = () => { try { return Date.now() - fs.statSync(listFile()).mtimeMs > 7 * 864e5; } catch (e) { return true; } };
-  setInterval(() => { if (shells.size && !updater.ready) checkUpdate([...shells][0], false); }, 6 * 3600e3);
+  setInterval(() => { if (shells.size) checkUpdate([...shells][0], false); }, 6 * 3600e3);
   setTimeout(() => { checkUpdate(main, false); if (stale()) updateList().then(() => shells.forEach((s) => s.pushAbout())); }, 8000);
 });

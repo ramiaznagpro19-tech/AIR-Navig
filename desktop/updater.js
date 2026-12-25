@@ -1,5 +1,5 @@
-/* Mise à jour automatique : télécharge le nouvel installateur depuis les « Releases » du dépôt, vérifie son
- * empreinte SHA-256 annoncée par GitHub, puis l'installe quand AIR Navig se ferme. */
+/* Mise à jour, après accord de l'utilisateur : télécharge le nouvel installateur depuis les « Releases » du dépôt, vérifie son
+ * empreinte SHA-256 annoncée par GitHub, puis l'installe et relance AIR Navig. */
 'use strict';
 const { app, net } = require('electron');
 const { spawn } = require('child_process');

@@ -226,7 +226,7 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
     const tr1 = await up.find();
     ok('nouvelle version trouvée (sans confondre avec Android)', tr1 && tr1.v === '1.0.10', tr1);
     ok('version du moteur lue', tr1.engine === '150.0.1.2', tr1.engine);
-    await ev("onUpdateReady({v:'1.0.10',engine:'150.0.1.2'})");
+    await ev("onUpdate({v:'1.0.10',engine:'150.0.1.2'})");
     ok('mise à jour annoncée dans l’application', await until(() => ev("document.getElementById('updBar').getBoundingClientRect().height>20")));
     const note = toast('Essai AIR Navig', 'Notification de mise à jour');
     if (process.platform === 'win32') ok('notification Windows affichée', note && await new Promise((r) => { note.on('show', () => r(true)); note.on('failed', (_e, x) => { log('      ' + x); r(false); }); setTimeout(() => r(false), 6000); }));
@@ -269,7 +269,7 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
     }
   } catch (e) { bad++; log('ECHEC exception ' + (e && e.stack)); }
   if (process.env.AIR_SMOKE_UPDATE) {
-    // Vraie mise à jour : l'installateur est servi comme une version plus récente, puis lancé à la fermeture.
+    // Vraie mise à jour : l'installateur est servi comme une version plus récente, puis lancé.
     try {
       const f = process.env.AIR_SMOKE_UPDATE;
       const digest = 'sha256:' + require('crypto').createHash('sha256').update(fs.readFileSync(f)).digest('hex');

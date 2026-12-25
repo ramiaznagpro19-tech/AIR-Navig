@@ -10,20 +10,20 @@
   window.drawAbout = function () {
     about0();
     if ($('#abAuto')) return;
-    const r = swRow('Mises à jour automatiques', 'Télécharge et vérifie les nouvelles versions, puis les installe à la fermeture.', () => set.autoUpdate !== false, (v) => { set.autoUpdate = v; saveSet(); A('autoupd', v ? 1 : 0); });
+    const r = swRow('Chercher les mises à jour tout seul', 'AIR Navig te prévient quand une nouvelle version existe. Rien n’est installé sans ton accord.', () => set.autoUpdate !== false, (v) => { set.autoUpdate = v; saveSet(); A('autoupd', v ? 1 : 0); });
     r.id = 'abAuto';
     $('#abUpdApp').after(r);
   };
 
-  const upd = el('div', '', ICON.reload + '<span></span><button class="yes">Redémarrer</button><button class="no">Plus tard</button>');
+  const upd = el('div', '', ICON.reload + '<span></span><button class="yes">Installer</button><button class="no">Plus tard</button>');
   upd.id = 'updBar';
   upd.className = 'pbar';
   upd.hidden = true;
   bar.append(upd);
-  upd.querySelector('.yes').onclick = () => { saveTabsNow(); A('restart'); };
+  upd.querySelector('.yes').onclick = () => { upd.hidden = true; saveTabsNow(); A('install'); };
   upd.querySelector('.no').onclick = () => { upd.hidden = true; };
-  window.onUpdateReady = (u) => {
-    upd.querySelector('span').textContent = 'Mise à jour ' + u.v + ' prête' + (u.engine ? ' (moteur Chromium ' + u.engine + ')' : '') + '. Elle s’installera à la fermeture.';
+  window.onUpdate = (u) => {
+    upd.querySelector('span').textContent = 'Mise à jour ' + u.v + ' disponible' + (u.engine ? ' (moteur Chromium ' + u.engine + ')' : '') + '. L’installer maintenant ?';
     upd.hidden = false;
   };
 
