@@ -1,0 +1,77 @@
+OK    interface prête
+OK    accueil affiché
+OK    agent utilisateur sans Electron
+OK    liste de blocage chargée
+OK    page ouverte et traqueur bloqué
+OK    compteur du bouclier
+OK    titre dans l’onglet
+OK    la page n’a pas accès au pont
+OK    un site ne peut pas ouvrir les pages internes
+OK    lien « nouvel onglet »
+OK    script de page aussi dans ces onglets
+OK    nouvel onglet (Ctrl+T) et recherche
+OK    recherche au-dessus de la page
+OK    panneau refermé
+OK    fermer un onglet
+OK    changer d’onglet garde la page
+OK    mode lecture
+OK    sites forcés en noir
+OK    titres des onglets
+OK    menu ouvert
+OK    barre « right » sans recouvrir la page
+OK    barre « bottom » sans recouvrir la page
+OK    barre « top » sans recouvrir la page
+OK    page d’erreur
+OK    imitation de marque bloquée
+OK    test d’un site douteux
+OK    navigation privée
+OK    bac à sable
+OK    saisie du formulaire
+OK    enregistrement proposé
+OK    mot de passe enregistré
+OK    fichier chiffré
+OK    relecture du fichier
+OK    remplissage automatique
+OK    rien de rempli sur un autre site
+OK    import et export CSV
+OK    https jamais rempli en http
+OK    écran des mots de passe
+      Windows Hello : absent (ABSENT DeviceNotPresent)
+OK    Windows Hello interrogé
+OK    extension listée
+OK    extension active dans les pages
+OK    fenêtre de l’extension et onglet actif
+OK    options de l’extension
+OK    désactiver une extension
+OK    traduction proposée
+OK    page traduite sur le PC
+      « Le chat dort sur le toit de la maison rouge et il est heureux. »
+OK    liens d’origine gardés
+OK    page d’origine
+      Langues sur le PC : 113 sens de traduction
+      es : « La maison est grande et dispose d'un jardin. »
+OK    traduction es → fr
+      de : « La maison est grande et dispose d'un jardin. »
+OK    traduction de → fr
+      ja : « La maison est grande et dispose d'un jardin. »
+OK    traduction ja → fr
+      ar : « La maison est grande et a un jardin. »
+OK    traduction ar → fr
+OK    nouvelle version trouvée (sans confondre avec Android)
+OK    version du moteur lue
+OK    mise à jour annoncée dans l’application
+OK    notification Windows affichée
+OK    téléchargement vérifié
+OK    déjà à jour
+OK    fichier falsifié refusé
+OK    déplacer la fenêtre par la bande d’onglets
+OK    agrandir la fenêtre
+OK    restaurer la fenêtre
+OK    HTTPS d’abord (site réel)
+OK    extension du Chrome Web Store installée (uBlock Origin Lite)
+OK    fenêtre d’uBlock Origin Lite
+      Chrome Web Store : https://chromewebstore.google.com/category/extensions « Chrome Web Store - Extensions »
+OK    certificat invalide refusé
+OK    mise à jour automatique possible
+OK    installation lancée
+TOUT EST BON
