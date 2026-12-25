@@ -1,0 +1,85 @@
+/* AIR Navig pour Windows : onglets en haut, barre façon ordinateur, menus en panneau par-dessus la page. */
+:root{--strip:40px;--barh:58px}
+html,body{background:transparent!important;height:100%}
+button{cursor:default}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* ----- Onglets et boutons de la fenêtre ----- */
+#strip{position:fixed;top:0;left:0;right:0;height:var(--strip);z-index:30;display:flex;align-items:flex-end;padding-left:8px;background:var(--bar2);-webkit-app-region:drag}
+html:not(.grad) #strip{background:color-mix(in srgb,var(--bar2) 85%,var(--line))}
+html.grad #strip{background:var(--grad)}
+#stabs{display:flex;min-width:0;flex:0 1 auto;height:34px}
+.stab{position:relative;display:flex;align-items:center;gap:8px;flex:0 1 230px;width:230px;min-width:38px;height:34px;padding:0 6px 0 12px;border-radius:10px 10px 0 0;font-size:12.5px;color:var(--muted);-webkit-app-region:no-drag;overflow:hidden}
+.stab:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
+.stab.cur{background:var(--bar);color:var(--text)}
+html.grad .stab.cur{background:color-mix(in srgb,var(--text) 18%,transparent)}
+.stab img{width:16px;height:16px;object-fit:contain;flex:none}
+.stab .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stab .c{width:22px;height:22px;display:grid;place-items:center;border-radius:6px;flex:none}
+.stab .c svg{width:13px;height:13px}
+.stab .c:hover{background:color-mix(in srgb,var(--text) 15%,transparent)}
+.stab.over{box-shadow:inset 3px 0 var(--accent)}
+.stab .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent);border-right-color:transparent;animation:airspin .8s linear infinite;flex:none}
+@keyframes airspin{to{transform:rotate(360deg)}}
+#sNew{width:32px;height:30px;margin:0 6px 2px 4px;display:grid;place-items:center;border-radius:8px;flex:none;-webkit-app-region:no-drag}
+#sNew svg{width:17px;height:17px}
+#sNew:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}
+#sDrag{flex:1;min-width:40px;height:100%}
+#wbtn{display:flex;align-self:flex-start;flex:none;-webkit-app-region:no-drag}
+#wbtn button{width:46px;height:32px;display:grid;place-items:center}
+#wbtn svg{width:11px;height:11px;stroke-width:1.1;stroke-linecap:butt}
+#wbtn button:hover{background:color-mix(in srgb,var(--text) 12%,transparent)}
+#wbtn #wClose:hover{background:#e81123;color:#fff}
+
+/* ----- Barre d'adresse ----- */
+#bar{display:block!important;position:fixed!important;left:0;right:0;z-index:20}
+html:not(.pos-top):not(.pos-right) #bar{bottom:0}
+html.pos-top #bar{display:flex!important;top:var(--strip)}
+html.pos-right #bar{display:flex!important;left:auto;right:0;top:var(--strip);bottom:0;width:64px;height:auto}
+html.pos-top #row{padding:0 8px;gap:4px}
+html.pos-top .omni{margin:6px 4px;height:40px}
+html.pos-top.bar-s .omni{height:34px}
+html.pos-top.bar-l .omni{height:48px}
+html.pos-top #bBack,html.pos-top #bFwd{display:grid}
+html.pos-top #bBack{order:-4}
+html.pos-top #bFwd{order:-3}
+html.pos-top #bReload{order:-2}
+html.pos-top #bHome{order:-1}
+html.pos-top .nav button{width:38px;height:36px}
+.nav button:hover:not(:disabled),#engBtn:hover{background:color-mix(in srgb,var(--text) 9%,transparent)}
+.nav svg{width:20px;height:20px}
+.omni:hover{border-color:color-mix(in srgb,var(--text) 25%,transparent)}
+#addr{cursor:text}
+#findBar{display:flex;align-items:center;gap:6px;padding:6px 12px;border-top:1px solid var(--line);order:7}
+#findBar input{width:280px;height:32px;padding:0 12px;border-radius:16px;border:1px solid var(--line);background:var(--bar2);color:var(--text);font:inherit;font-size:13.5px;outline:none}
+#findBar input:focus{border-color:var(--accent)}
+#findBar span{min-width:70px;color:var(--muted);font-size:12.5px}
+#findBar button{height:30px;min-width:30px;padding:0 9px;border-radius:8px}
+#findBar button:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}
+html.pos-right #findBar{display:none}
+
+/* ----- Menus : panneau par-dessus la page ----- */
+#scrim{position:fixed;inset:0;z-index:10;display:none}
+body:has(#full:not([hidden])) #scrim{display:block}
+#full{inset:auto;z-index:25;top:calc(var(--strip) + var(--barh) + 6px);right:10px;bottom:10px;width:min(440px,calc(100vw - 20px));border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45);background:var(--bg)}
+html:not(.pos-top) #full{top:calc(var(--strip) + 8px)}
+html:not(.pos-top):not(.pos-right) #full{bottom:calc(var(--barh) + 8px)}
+html.pos-right #full{right:74px}
+html.sec-tabs #full{width:min(760px,calc(100vw - 20px))}
+html.grad #full{background:var(--grad)}
+.fbody{scrollbar-width:thin}
+.row:hover,.set:is(button):hover{background:var(--bar2)}
+.tool:hover,.eng:hover,.th:hover{border-color:var(--accent)}
+.tabs{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.tcard .pv{aspect-ratio:16/10}
+
+/* Recherche : la liste s'ouvre à l'endroit exact de la barre d'adresse */
+html.sec-search #full{top:var(--sy,46px);left:var(--sx,200px);right:auto;bottom:auto;width:var(--sw,600px);max-height:calc(100vh - 80px);border-radius:22px}
+html.sec-search #full .fhead{display:none}
+html.sec-search #full .fbody{padding:5px}
+html.sec-search #sInput{height:38px;border-color:transparent;background:var(--bar2);font-size:15px}
+html.sec-search .row{padding:8px 12px}
+html.sec-search .row:focus{background:var(--bar2);outline:none}
+html.sec-search .chips{margin:8px 6px 2px}
+html.sec-search:not(.pos-top):not(.pos-right) #full{top:auto;bottom:8px}
+.stab .gl{display:flex}.stab .gl svg{width:16px;height:16px}

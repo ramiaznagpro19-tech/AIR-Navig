@@ -1,0 +1,80 @@
+# Compile AIR Navig pour Windows (.exe), essaie l'exe sur un vrai Windows, puis le publie dans « Releases ».
+# Aucun secret à créer. Les versions Android (APK) ne sont pas touchées.
+name: Compiler l'EXE Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Version
+        run: |
+          "VNAME=1.0.$env:GITHUB_RUN_NUMBER" >> $env:GITHUB_ENV
+          npm version "1.0.$env:GITHUB_RUN_NUMBER" --no-git-tag-version --allow-same-version
+
+      - name: Outils
+        run: npm ci
+
+      - name: Fabriquer l'exe
+        run: npm run dist
+
+      - name: Installer puis essayer l'exe
+        run: |
+          $env:AIR_SMOKE_OUT = "$PWD\essai"
+          $env:AIR_SMOKE_SHOTS = "$PWD\scripts\shot.ps1"
+          $env:AIR_SMOKE_DRAG = "$PWD\scripts\drag.ps1"
+          $env:AIR_SMOKE_NET = "1"
+          $s = Start-Process "dist\AIR-Navig-Installateur-$env:VNAME.exe" -ArgumentList '/S', '/currentuser' -PassThru
+          if (-not $s.WaitForExit(180000) -or $s.ExitCode -ne 0) { Write-Output "::error::Installation échouée"; exit 1 }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'AIR Navig.exe' | Select-Object -First 1
+          if (-not $exe) { Write-Output "::error::Exe installé introuvable"; exit 1 }
+          Write-Output "Installé : $($exe.FullName)"
+          $p = Start-Process $exe.FullName -ArgumentList '--smoke' -PassThru
+          $fini = $p.WaitForExit(200000)
+          Get-Content essai\essai.txt -Encoding utf8
+          if (-not $fini -or $p.ExitCode -ne 0) { Write-Output "::error::Essais échoués"; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: essai-windows
+          path: desktop/essai
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIR-Navig-Windows-${{ env.VNAME }}
+          path: desktop/dist/*.exe
+
+      - name: Publier dans Releases
+        if: github.ref == 'refs/heads/windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $f = Get-ChildItem dist\*.exe
+          $sums = ($f | ForEach-Object { "- ``$($_.Name)`` : ``$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())``" }) -join "`n"
+          $notes = "AIR Navig pour Windows 10 et 11 (64 bits), compilé et essayé automatiquement depuis le commit $($env:GITHUB_SHA.Substring(0,7)).`n`n- **Installateur** : à choisir en général (menu Démarrer, bureau).`n- **Portable** : un seul fichier, sans installation.`n`nL'exe n'est pas signé : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Clique sur *Informations complémentaires* puis *Exécuter quand même*.`n`nEmpreintes SHA-256 :`n$sums"
+          Set-Content notes.md $notes -Encoding utf8
+          gh release create "windows-v$env:VNAME" $f.FullName --target $env:GITHUB_SHA --title "AIR Navig pour Windows $env:VNAME" --notes-file notes.md --latest=false

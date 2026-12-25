@@ -1,0 +1,42 @@
+{
+  "name": "air-navig-windows",
+  "productName": "AIR Navig",
+  "version": "1.0.0",
+  "description": "AIR Navig pour Windows",
+  "author": "Rami (AIR)",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "gen": "node scripts/build-assets.js",
+    "start": "npm run gen && electron .",
+    "smoke": "npm run gen && electron . --smoke",
+    "dist": "npm run gen && electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "app.airnavig.windows",
+    "productName": "AIR Navig",
+    "copyright": "AIR - Rami",
+    "npmRebuild": false,
+    "electronLanguages": ["fr", "en-US"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "smoke.js", "ui-preload.js", "gen/**/*", "build/icon.png", "package.json"],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": ["fr_FR"],
+      "language": "1036",
+      "shortcutName": "AIR Navig",
+      "artifactName": "AIR-Navig-Installateur-${version}.exe"
+    },
+    "portable": { "artifactName": "AIR-Navig-Portable-${version}.exe" }
+  }
+}

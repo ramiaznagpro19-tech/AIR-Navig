@@ -1,5 +1,7 @@
 # AIR Navig 1.0 — code source
 
+> Version Windows (.exe) : voir le dossier [`desktop/`](desktop/README.md).
+
 ## Moteur : GeckoView (Mozilla), plus aucun WebView
 Depuis cette version, AIR Navig n'utilise plus le WebView d'Android. Tout passe par **GeckoView**, le moteur
 Gecko de Firefox pour Android, publié et mis à jour par Mozilla (https://maven.mozilla.org). La compilation
