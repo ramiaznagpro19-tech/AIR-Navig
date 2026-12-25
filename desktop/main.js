@@ -820,6 +820,7 @@ class Shell {
         updateList().then((m) => { this.call('onNotice', m); shells.forEach((s) => s.pushAbout()); });
         break;
       case 'update': checkUpdate(this, true); break;
+      case 'restart': if (updater.ready && updater.install(true)) app.quit(); break;
       case 'autoupd': cfg.autoUpdate = a === '1'; saveCfg(); break;
       case 'passwords': this.call('show', 'pass'); break;
       case 'pw': this.pw(JSON.parse(a)).catch((e) => { console.error(e); this.call('onNotice', 'Mots de passe : ' + e.message); }); break;
@@ -993,6 +994,40 @@ function probe(url) {
 
 /* ======================= Mises à jour de l'exe ======================= */
 let updateStatus = 'versions Windows publiées sur GitHub';
+/* Notifications Windows + barre dans l'application. */
+let told = '';
+const toasts = new Set();
+function toast(title, body, click) {
+  if (!Notification.isSupported()) return null;
+  const n = new Notification({ title, body, icon: path.join(__dirname, 'build', 'icon.png') });
+  toasts.add(n); // gardée en mémoire, sinon le clic peut se perdre
+  const end = () => toasts.delete(n);
+  n.on('click', () => { end(); const s = [...shells].find((x) => !x.incog) || [...shells][0]; if (s) { if (s.win.isMinimized()) s.win.restore(); s.win.focus(); if (click) click(s); } });
+  n.on('close', end);
+  n.show();
+  return n;
+}
+const engineText = (u) => (u.engine ? ' avec le moteur Chromium ' + u.engine : '');
+function announce(u) {
+  if (told === u.v) return;
+  told = u.v;
+  toast('Mise à jour prête', 'AIR Navig ' + u.v + engineText(u) + ' s’installera à la fermeture. Clique pour redémarrer maintenant.', (s) => askRestart(s));
+  shells.forEach((s) => s.call('onUpdateReady', { v: u.v, engine: u.engine || '' }));
+}
+/* Premier lancement après une mise à jour : on le dit. */
+function sayUpdated(win) {
+  const now = app.getVersion();
+  const old = cfg.lastVersion;
+  const oldEngine = cfg.lastEngine;
+  if (old === now) return;
+  cfg.lastVersion = now;
+  cfg.lastEngine = process.versions.chrome;
+  saveCfg();
+  if (!old) return;
+  const m = 'Version ' + now + (oldEngine && oldEngine !== process.versions.chrome ? ', moteur Chromium ' + process.versions.chrome : '');
+  toast('AIR Navig est à jour', m);
+  win.call('onNotice', 'AIR Navig mis à jour : ' + m);
+}
 async function checkUpdate(win, manual) {
   const say = (m) => win.call('onNotice', m);
   try {
@@ -1005,10 +1040,11 @@ async function checkUpdate(win, manual) {
       shells.forEach((s) => s.pushAbout());
       await updater.download(u);
       updateStatus = 'version ' + u.v + ' prête, installée à la fermeture';
-      if (manual) askRestart(win); else say('Version ' + u.v + ' prête : elle s’installera quand tu fermeras AIR Navig');
+      announce(u);
+      if (manual) askRestart(win);
     } else {
       updateStatus = 'version ' + u.v + ' disponible';
-      if (!manual) say('Nouvelle version ' + u.v + ' disponible (Menu › À propos)');
+      if (!manual) { if (told !== u.v) { told = u.v; toast('Nouvelle version disponible', 'AIR Navig ' + u.v + engineText(u) + '. Clique pour ouvrir la page.', () => win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + u.tag)); say('Nouvelle version ' + u.v + ' disponible (Menu › À propos)'); } }
       else win.call('openUrl', 'https://github.com/' + REPO + '/releases/tag/' + u.tag);
     }
   } catch (e) {
@@ -1096,7 +1132,8 @@ app.whenReady().then(() => {
   const u = argUrl(process.argv);
   const main = new Shell({ url: isWeb(u) ? u : '' });
   if (u && !isWeb(u)) main.call('openUrl', u);
-  if (SMOKE) { require('./smoke.js').run({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, Updater, hello, cfg }); return; }
+  if (SMOKE) { require('./smoke.js').run({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, toast, Updater, hello, cfg }); return; }
+  setTimeout(() => sayUpdated(main), 2500);
   const stale = () => { try { return Date.now() - fs.statSync(listFile()).mtimeMs > 7 * 864e5; } catch (e) { return true; } };
   setInterval(() => { if (shells.size && !updater.ready) checkUpdate([...shells][0], false); }, 6 * 3600e3);
   setTimeout(() => { checkUpdate(main, false); if (stale()) updateList().then(() => shells.forEach((s) => s.pushAbout())); }, 8000);

@@ -23,7 +23,7 @@ class Updater {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const best = (await r.json())
       .filter((x) => !x.draft && /^windows-v\d+\.\d+\.\d+$/.test(x.tag_name))
-      .map((x) => ({ v: x.tag_name.slice(9), tag: x.tag_name, file: (x.assets || []).find((a) => /^AIR-Navig-Installateur-.*\.exe$/.test(a.name)) }))
+      .map((x) => ({ v: x.tag_name.slice(9), tag: x.tag_name, engine: (/Chromium (\d+(?:\.\d+)+)/.exec(x.body || '') || [])[1] || '', file: (x.assets || []).find((a) => /^AIR-Navig-Installateur-.*\.exe$/.test(a.name)) }))
       .sort((a, b) => num(b.v) - num(a.v))[0];
     return best && num(best.v) > num(this.version) ? best : null;
   }

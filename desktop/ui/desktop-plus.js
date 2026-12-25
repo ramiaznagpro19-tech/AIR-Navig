@@ -15,6 +15,18 @@
     $('#abUpdApp').after(r);
   };
 
+  const upd = el('div', '', ICON.reload + '<span></span><button class="yes">Redémarrer</button><button class="no">Plus tard</button>');
+  upd.id = 'updBar';
+  upd.className = 'pbar';
+  upd.hidden = true;
+  bar.append(upd);
+  upd.querySelector('.yes').onclick = () => { saveTabsNow(); A('restart'); };
+  upd.querySelector('.no').onclick = () => { upd.hidden = true; };
+  window.onUpdateReady = (u) => {
+    upd.querySelector('span').textContent = 'Mise à jour ' + u.v + ' prête' + (u.engine ? ' (moteur Chromium ' + u.engine + ')' : '') + '. Elle s’installera à la fermeture.';
+    upd.hidden = false;
+  };
+
   /* ----- Extensions ----- */
   const addons0 = drawAddonsList;
   window.drawAddonsList = function () {
@@ -42,6 +54,7 @@
   const cmd = (op, x) => A('pw', JSON.stringify(Object.assign({ op }, x)));
   const offer = el('div', '', ICON.key + '<span></span><button class="yes">Enregistrer</button><button class="nev">Jamais ici</button><button class="no" aria-label="Fermer">✕</button>');
   offer.id = 'pwBar';
+  offer.className = 'pbar';
   offer.hidden = true;
   bar.append(offer);
   const answer = (op) => { offer.hidden = true; cmd(op); };

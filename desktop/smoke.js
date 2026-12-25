@@ -9,7 +9,7 @@ const run = require('child_process').execFileSync;
 const tool = (file, ...args) => (process.platform === 'win32' ? run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args]) : run(file, args));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, Updater, hello, cfg }) => {
+exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr, exts, toast, Updater, hello, cfg }) => {
   fs.mkdirSync(OUT, { recursive: true });
   const lines = [];
   const log = (s) => { lines.push(s); console.log(s); fs.writeFileSync(path.join(OUT, 'essai.txt'), lines.join('\n') + '\n'); };
@@ -24,7 +24,7 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
     if (process.env.AIR_SMOKE_SHOTS) tool(process.env.AIR_SMOKE_SHOTS, path.join(OUT, name + '.png'));
     else fs.writeFileSync(path.join(OUT, name + '.png'), (await uiw.capturePage()).toPNG());
   };
-  setTimeout(() => { log('ECHEC essai trop long'); app.exit(1); }, 420000);
+  setTimeout(() => { log('ECHEC essai trop long'); app.exit(1); }, 540000);
 
   const srv = http.createServer((q, r) => {
     r.setHeader('content-type', 'text/html; charset=utf-8');
@@ -179,8 +179,9 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
     const modeles = process.env.AIR_SMOKE_MODELS;
     if (modeles) {
       const h = (f) => require('crypto').createHash('sha256').update(fs.readFileSync(path.join(modeles, f))).digest('hex');
-      const recs = [['model', 'model.fren.intgemm.alphas.bin'], ['lex', 'lex.50.50.fren.s2t.bin'], ['vocab', 'vocab.fren.spm']].map(([fileType, name]) => ({ fromLang: 'fr', toLang: 'en', version: '2.0', fileType, name, attachment: { hash: h(name), size: 1, location: name } }));
-      tr.get = async (u) => (/records$/.test(u) ? Buffer.from(JSON.stringify({ data: recs })) : fs.readFileSync(path.join(modeles, path.basename(u))));
+      const fic = (n) => ({ path: 'm/' + n + '.gz', uncompressedHash: h(n), uncompressedSize: fs.statSync(path.join(modeles, n)).size });
+      const cat = { baseUrl: 'https://storage.googleapis.com/x', models: { 'fr-en': [{ architecture: 'base-memory', releaseStatus: 'Release', sourceLanguage: 'fr', targetLanguage: 'en', files: { model: fic('model.fren.intgemm.alphas.bin'), lexicalShortlist: fic('lex.50.50.fren.s2t.bin'), vocab: fic('vocab.fren.spm') } }] } };
+      tr.get = async (u) => (/models\.json$/.test(u) ? Buffer.from(JSON.stringify(cat)) : require('zlib').gzipSync(fs.readFileSync(path.join(modeles, path.basename(u, '.gz'))), { level: 1 }));
     }
     if (modeles || process.env.AIR_SMOKE_NET) {
       const vers = modeles ? 'en' : 'fr';
@@ -200,12 +201,22 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
       ok('page d’origine', await until(() => pg(modeles ? "/Bonjour le monde/.test(document.body.innerText)" : "/Hello world/.test(document.body.innerText)")));
     }
 
+    if (process.env.AIR_SMOKE_NET) {
+      log('      Langues sur le PC : ' + (await tr.catalog()).size + ' sens de traduction');
+      for (const [de, texte] of [['es', 'La casa es grande y tiene un jardín.'], ['de', 'Das Haus ist groß und hat einen Garten.'], ['ja', '家は大きくて、庭があります。'], ['ar', 'البيت كبير وله حديقة.']]) {
+        let r = '';
+        try { r = (await tr.translate(await tr.route(de, 'fr'), [texte]))[0]; } catch (e) { r = 'erreur ' + e.message; }
+        log('      ' + de + ' : « ' + r + ' »');
+        ok('traduction ' + de + ' → fr', /maison/i.test(r) && /jardin/i.test(r), r);
+      }
+    }
+
     /* --- Mise à jour --- */
     const faux = Buffer.from('nouvelle version');
     const sha = require('crypto').createHash('sha256').update(faux).digest('hex');
     const maj = http.createServer((q, r) => {
       if (q.url === '/f/x.exe') return r.end(faux);
-      const fiche = (v, digest) => ({ tag_name: v, assets: [{ name: 'AIR-Navig-Installateur-x.exe', digest, browser_download_url: M + '/f/x.exe' }] });
+      const fiche = (v, digest) => ({ tag_name: v, body: 'Moteur : Chromium 150.0.1.2 (Electron 46)', assets: [{ name: 'AIR-Navig-Installateur-x.exe', digest, browser_download_url: M + '/f/x.exe' }] });
       r.end(JSON.stringify([{ tag_name: 'v9.9.9', assets: [] }, fiche('windows-v1.0.2', 'sha256:' + sha), fiche(q.url === '/mauvais' ? 'windows-v8.0.0' : 'windows-v1.0.10', 'sha256:' + (q.url === '/mauvais' ? 'a'.repeat(64) : sha))]));
     });
     await new Promise((r) => maj.listen(0, '127.0.0.1', r));
@@ -214,6 +225,13 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
     const up = U('/bon', '1.0.9');
     const tr1 = await up.find();
     ok('nouvelle version trouvée (sans confondre avec Android)', tr1 && tr1.v === '1.0.10', tr1);
+    ok('version du moteur lue', tr1.engine === '150.0.1.2', tr1.engine);
+    await ev("onUpdateReady({v:'1.0.10',engine:'150.0.1.2'})");
+    ok('mise à jour annoncée dans l’application', await until(() => ev("document.getElementById('updBar').getBoundingClientRect().height>20")));
+    const note = toast('Essai AIR Navig', 'Notification de mise à jour');
+    if (process.platform === 'win32') ok('notification Windows affichée', note && await new Promise((r) => { note.on('show', () => r(true)); note.on('failed', (_e, x) => { log('      ' + x); r(false); }); setTimeout(() => r(false), 6000); }));
+    await shot('15-mise-a-jour');
+    await ev("document.querySelector('#updBar .no').click()");
     ok('téléchargement vérifié', fs.readFileSync((await up.download(tr1)).path).equals(faux));
     ok('déjà à jour', await U('/bon', '1.0.10').find() === null);
     const mv = U('/mauvais', '1.0.0');

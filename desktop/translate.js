@@ -5,10 +5,13 @@ const { net } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { Worker } = require('worker_threads');
 
-const RECORDS = 'https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records';
-const FILES = 'https://firefox-settings-attachments.cdn.mozilla.net/';
+// Catalogue public de Mozilla (https://github.com/mozilla/translations) ; modèles sous licence MPL-2.0.
+const REGISTRY = 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json';
+const HOST = 'https://storage.googleapis.com/';
+const ARCH = ['base-memory', 'tiny', 'base'];
 const ALIAS = { 'zh-cn': ['zh-hans', 'zh'], 'zh-tw': ['zh-hant'], zh: ['zh-hans', 'zh'], no: ['nb', 'no', 'nn'], nb: ['nb', 'no'], tl: ['tl', 'fil'], he: ['he', 'iw'] };
 const names = (l) => { l = String(l || '').toLowerCase(); return ALIAS[l] || [l, l.split('-')[0]]; };
 const real = (dir) => dir.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
@@ -38,27 +41,21 @@ class Translator {
     const f = path.join(this.dir, 'catalogue.json');
     let data = null;
     try { if (Date.now() - fs.statSync(f).mtimeMs < 7 * 864e5) data = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* à télécharger */ }
-    if (!data) {
-      try { data = JSON.parse((await this.get(RECORDS)).toString('utf8')).data; fs.writeFileSync(f, JSON.stringify(data)); }
+    if (!data || !data.models) {
+      try { data = JSON.parse((await this.get(REGISTRY)).toString('utf8')); fs.writeFileSync(f, JSON.stringify(data)); }
       catch (e) { try { data = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (x) { throw e; } }
     }
-    const pairs = new Map();
-    for (const r of data) {
-      const from = String(r.fromLang || r.sourceLanguage || '').toLowerCase();
-      const to = String(r.toLang || r.targetLanguage || '').toLowerCase();
-      const m = /^(\d+)\.(\d+)$/.exec(r.version || '');
-      if (!from || !to || !m || +m[1] > 2 || !r.attachment || (r.filter_expression && /android/i.test(r.filter_expression) && !/!=\s*['"]android|not\s/i.test(r.filter_expression))) continue;
-      const key = from + '>' + to;
-      if (!pairs.has(key)) pairs.set(key, new Map());
-      const v = +m[1] * 1000 + +m[2];
-      const set = pairs.get(key);
-      if (!set.has(v)) set.set(v, {});
-      set.get(v)[r.fileType] = { hash: r.attachment.hash, size: r.attachment.size, url: FILES + r.attachment.location, name: r.name };
-    }
+    const base = String(data.baseUrl || '').replace(/\/?$/, '/');
+    if (!base.startsWith(HOST)) throw new Error('catalogue inattendu');
     const best = new Map();
-    for (const [key, set] of pairs) {
-      const v = [...set.keys()].sort((a, b) => b - a).find((x) => { const s = set.get(x); return s.model && s.lex && (s.vocab || (s.srcvocab && s.trgvocab)); });
-      if (v !== undefined) best.set(key, set.get(v));
+    for (const e of Object.values(data.models).flat()) {
+      const F = e.files || {};
+      if (!/^Release/.test(e.releaseStatus || '') || !ARCH.includes(e.architecture) || !F.model || !F.lexicalShortlist || !(F.vocab || (F.srcVocab && F.trgVocab))) continue;
+      const key = (e.sourceLanguage + '>' + e.targetLanguage).toLowerCase();
+      const rank = ARCH.indexOf(e.architecture);
+      if (best.has(key) && best.get(key).rank <= rank) continue;
+      const one = (x) => x && { url: base + x.path, id: crypto.createHash('sha256').update(x.path).digest('hex').slice(0, 32), hash: x.uncompressedHash || '', size: x.uncompressedSize || 0 };
+      best.set(key, { rank, name: F.model.path, files: [F.model, F.lexicalShortlist].concat(F.vocab ? [F.vocab] : [F.srcVocab, F.trgVocab]).map(one) });
     }
     return best;
   }
@@ -73,19 +70,21 @@ class Translator {
     const b = find('en', to);
     return a && b ? [a, b] : null;
   }
+  /* Taille approximative du téléchargement (les fichiers voyagent compressés). */
   async size(route) {
     const cat = await this.catalog();
     let n = 0;
-    for (const m of route) for (const f of Object.values(cat.get(m.from + '>' + m.to))) if (!fs.existsSync(path.join(this.dir, f.hash))) n += f.size;
-    return n;
+    for (const m of route) for (const f of cat.get(m.from + '>' + m.to).files) if (!fs.existsSync(path.join(this.dir, f.id))) n += f.size;
+    return n * 0.75;
   }
   async file(f) {
-    const p = path.join(this.dir, f.hash);
-    const good = (b) => crypto.createHash('sha256').update(b).digest('hex') === f.hash;
+    const p = path.join(this.dir, f.id);
+    const good = (b) => b.length > 1000 && (!f.hash || crypto.createHash('sha256').update(b).digest('hex') === f.hash);
     let b = null;
     try { b = fs.readFileSync(p); } catch (e) { /* pas encore téléchargé */ }
     if (!b || !good(b)) {
       b = await this.get(f.url);
+      if (b[0] === 0x1f && b[1] === 0x8b) b = zlib.gunzipSync(b);
       if (!good(b)) throw new Error('fichier de langue abîmé');
       fs.writeFileSync(p + '.tmp', b);
       fs.renameSync(p + '.tmp', p);
@@ -119,9 +118,9 @@ class Translator {
       if (this.ready.has(key)) return this.ready.get(key);
       const job = (async () => {
         const s = (await this.catalog()).get(key);
-        const [model, shortlist, ...vocabs] = await Promise.all([s.model, s.lex].concat(s.vocab ? [s.vocab] : [s.srcvocab, s.trgvocab]).map((f) => this.file(f)));
+        const [model, shortlist, ...vocabs] = await Promise.all(s.files.map((f) => this.file(f)));
         await this.init;
-        await this.call('loadTranslationModel', m, { model, shortlist, vocabs, config: /intgemm8\.bin$/.test(s.model.name) ? { 'gemm-precision': 'int8shiftAll' } : {} });
+        await this.call('loadTranslationModel', m, { model, shortlist, vocabs, config: /intgemm8\.bin/.test(s.name) ? { 'gemm-precision': 'int8shiftAll' } : {} });
       })();
       this.ready.set(key, job);
       job.catch(() => this.ready.delete(key));
