@@ -57,8 +57,9 @@ jobs:
           Copy-Item package.json, package-lock.json $env:RUNNER_TEMP
           npm version $env:VNAME --no-git-tag-version --allow-same-version
           $env:ELECTRON_RUN_AS_NODE = "1"
-          $c = & node_modules/electron/dist/electron.exe -p process.versions.chrome | Out-String
-          "CHROMIUM=$($c.Trim())" >> $env:GITHUB_ENV
+          $c = npx electron -p "'chromium=' + process.versions.chrome" | Out-String
+          if ($c -notmatch 'chromium=([\d.]+)') { Write-Output "::error::Version de Chromium illisible"; exit 1 }
+          "CHROMIUM=$($Matches[1])" >> $env:GITHUB_ENV
 
       # Signature facultative : si les secrets WIN_CSC_LINK (certificat .pfx en base64) et WIN_CSC_KEY_PASSWORD
       # existent, l'exe est signé ; sinon il est publié sans signature.
