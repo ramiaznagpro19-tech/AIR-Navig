@@ -100,7 +100,8 @@
     const s = (document.body ? document.body.innerText : '').slice(0, 5000);
     const n = (re) => (s.match(re) || []).length;
     const scripts = [['ja', n(/[\u3040-\u30ff]/g)], ['ko', n(/[\uac00-\ud7af]/g)], ['ar', n(/[\u0600-\u06ff]/g)], ['he', n(/[\u0590-\u05ff]/g)], ['el', n(/[\u0370-\u03ff]/g)], ['th', n(/[\u0e00-\u0e7f]/g)], ['hi', n(/[\u0900-\u097f]/g)], ['ru', n(/[\u0400-\u04ff]/g)], ['zh', n(/[\u4e00-\u9fff]/g) - 1]].sort((a, b) => b[1] - a[1])[0];
-    if (scripts[1] > 60) return scripts[0] === 'ru' && /[іїєґ]/i.test(s) ? 'uk' : scripts[0];
+    // L'écriture doit dominer la page, pas seulement y figurer (pages en plusieurs langues).
+    if (scripts[1] > 60 && scripts[1] > n(/\p{L}/gu) * 0.35) return scripts[0] === 'ru' && /[іїєґ]/i.test(s) ? 'uk' : scripts[0];
     const w = s.toLowerCase().split(/[^\p{L}]+/u);
     const best = Object.entries(WORDS).map(([l, x]) => { const set = new Set(x.split(' ')); return [l, w.filter((y) => set.has(y)).length]; }).sort((a, b) => b[1] - a[1]);
     return best[0][1] >= 8 && best[0][1] > best[1][1] * 1.25 ? best[0][0] : '';

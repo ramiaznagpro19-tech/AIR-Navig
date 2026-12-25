@@ -191,6 +191,7 @@ exports.run = async ({ main, Shell, probe, sandbox, UA, list, shells, vault, tr,
       await ev("document.getElementById('trDo').click()");
       const attendu = modeles ? /cat.*roof.*red house/i : /chat.*toit.*maison rouge/i;
       ok('page traduite sur le PC', lien && await until(async () => attendu.test(await pg("document.getElementById('t').textContent")), 60000), await pg("document.body.innerText.slice(0,300)"));
+      if (tr.lastError) log('      Erreur du traducteur : ' + tr.lastError);
       log('      « ' + await pg("document.getElementById('t').textContent") + ' »');
       ok('liens d’origine gardés', await pg("document.getElementById('x')===window.__x && window.__x.dataset.garde==='1' && window.__x.textContent.length>3"));
       if (modeles) ok('code non traduit', await pg("document.querySelector('code').textContent==='npm install'"));

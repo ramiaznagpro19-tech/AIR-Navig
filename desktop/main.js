@@ -617,7 +617,7 @@ class Shell {
     if (t.route) { t.again = to; t.wc.reload(); return; }
     const url = t.wc.getURL();
     let route = null;
-    try { if (t.lang) route = await tr.route(t.lang, to); } catch (e) { console.error('Catalogue', e.message); this.call('onNotice', 'Langues de traduction injoignables : vérifie ta connexion'); return; }
+    try { if (t.lang) route = await tr.route(t.lang, to); } catch (e) { console.error('Catalogue', e.message); tr.lastError = e.stack; this.call('onNotice', 'Langues de traduction injoignables : vérifie ta connexion'); return; }
     if (route) {
       try {
         const mo = Math.round(await tr.size(route) / 1048576);
@@ -628,7 +628,7 @@ class Shell {
         t.translated = true;
         t.wc.send('page', { trstart: 1 });
         if (t === this.cur) this.call('onTranslateState', JSON.stringify({ on: true, doc: t.lang }));
-      } catch (e) { console.error('Traduction', e); this.call('onNotice', 'Traduction impossible : ' + e.message); }
+      } catch (e) { console.error('Traduction', e); tr.lastError = e.stack; this.call('onNotice', 'Traduction impossible : ' + e.message); }
       return;
     }
     this.call('onNotice', 'Langue inconnue du traducteur du PC : traduction par Google');
@@ -1050,7 +1050,7 @@ ipcMain.handle('page-ask', (e, what) => {
 ipcMain.handle('page-tr', async (e, texts) => {
   const o = owners.get(e.sender.id);
   if (!o || !o.tab || !o.tab.route || !Array.isArray(texts)) return null;
-  return tr.translate(o.tab.route, texts.slice(0, 200).map((x) => String(x).slice(0, 20000)));
+  return tr.translate(o.tab.route, texts.slice(0, 200).map((x) => String(x).slice(0, 20000))).catch((err) => { tr.lastError = err.stack; throw err; });
 });
 
 /* ======================= Démarrage ======================= */
