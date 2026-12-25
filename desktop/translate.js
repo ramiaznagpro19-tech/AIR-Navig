@@ -97,7 +97,7 @@ class Translator {
     const w = new Worker(path.join(this.app, 'tr-worker.js'), { workerData: { dir: path.join(this.app, 'gen', 'bergamot') } });
     this.worker = w;
     this.ready.clear();
-    const dead = (e) => { if (this.worker !== w) return; this.worker = null; this.init = null; this.ready.clear(); for (const p of this.wait.values()) p.reject(e); this.wait.clear(); };
+    const dead = this.dead = (e) => { if (this.worker !== w) return; this.worker = null; this.init = null; this.ready.clear(); for (const p of this.wait.values()) p.reject(e); this.wait.clear(); };
     w.on('message', (m) => { const p = this.wait.get(m.id); if (!p) return; this.wait.delete(m.id); if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result); });
     w.on('error', dead);
     w.on('exit', () => dead(new Error('traducteur arrêté')));
@@ -113,6 +113,7 @@ class Translator {
 
   prepare(route) {
     this.start();
+    this.free(route);
     return Promise.all(route.map((m) => {
       const key = m.from + '>' + m.to;
       if (this.ready.has(key)) return this.ready.get(key);
@@ -127,10 +128,30 @@ class Translator {
       return job;
     }));
   }
-  async translate(route, texts) {
+  /* Le moteur a peu de mémoire : on ne garde que trois langues chargées à la fois. */
+  free(route) {
+    const need = route.map((m) => m.from + '>' + m.to);
+    const extra = need.filter((k) => !this.ready.has(k)).length;
+    for (const k of [...this.ready.keys()]) {
+      if (this.ready.size + extra <= 3) break;
+      if (need.includes(k)) continue;
+      const [from, to] = k.split('>');
+      this.ready.delete(k);
+      this.call('freeTranslationModel', { from, to }).catch(() => {});
+    }
+  }
+  async run(route, texts) {
     await this.prepare(route);
     const r = await this.call('translate', { models: route, texts: texts.map((text) => ({ text, html: true, qualityScores: false })) });
     return r.map((x) => x.target.text);
+  }
+  async translate(route, texts) {
+    const w = this.worker;
+    try { return await this.run(route, texts); } catch (e) {
+      // Moteur planté : on en relance un neuf, une seule fois.
+      if (this.worker && (!w || this.worker === w)) { const old = this.worker; this.dead(new Error('traducteur relancé')); old.terminate(); }
+      return this.run(route, texts);
+    }
   }
 }
 module.exports = { Translator };
