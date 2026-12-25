@@ -1,0 +1,36 @@
+# Deux fois par semaine : si un nouveau moteur Chromium (Electron) est sorti, AIR Navig pour Windows est
+# recompilé avec, essayé sur Windows, puis publié seulement si tous les essais passent.
+# Les applis déjà installées détectent ensuite la nouvelle version et demandent avant de l'installer. L'appli Android n'est pas concernée.
+# (Les tâches planifiées de GitHub ne marchent que depuis la branche main ; le reste est dans la branche windows.)
+name: Moteur Windows à jour
+
+on:
+  schedule:
+    - cron: '43 4 * * 2,5'   # mardi et vendredi, 04:43 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    outputs:
+      nouveau: ${{ steps.v.outputs.nouveau }}
+    steps:
+      - id: v
+        run: |
+          set -e
+          CUR=$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/windows/desktop/package.json" | jq -r .devDependencies.electron)
+          NEW=$(curl -fsSL https://registry.npmjs.org/electron/latest | jq -r .version)
+          echo "Moteur actuel : Electron $CUR — dernier : Electron $NEW"
+          [[ "$NEW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [ "$CUR" != "$NEW" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -1)" = "$NEW" ]; then echo "nouveau=$NEW" >> "$GITHUB_OUTPUT"; else echo "Déjà à jour."; fi
+
+  exe:
+    needs: verifier
+    if: needs.verifier.outputs.nouveau != ''
+    uses: ramiaznagpro19-tech/AIR-Navig/.github/workflows/windows.yml@windows
+    with:
+      electron: ${{ needs.verifier.outputs.nouveau }}
+    secrets: inherit
